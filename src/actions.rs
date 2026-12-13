@@ -18,6 +18,7 @@ use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 pub enum Request {
     Pair,
     PlusPair,
+    EasyPair(String, u16),
     Windows,
     Control(crate::capture::Window),
     VideoTools,

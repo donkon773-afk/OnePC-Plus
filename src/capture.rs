@@ -436,6 +436,17 @@ fn native_loopback() -> Result<()> {
         .lock()
         .unwrap()
         .insert(a.id.key(), (Access::Full, "test".into()));
+    assert!(
+        a.call(p, request.clone(), "")
+            .unwrap_err()
+            .to_string()
+            .contains("Управление окнами")
+    );
+    assert!(b.prompts.lock().unwrap().is_empty());
+    b.grants
+        .lock()
+        .unwrap()
+        .insert(a.id.key(), (Access::Control, "test".into()));
     let connect = |allow| -> Result<Channel> {
         let mut c = a.id.connect(p.addr, p.key)?;
         c.put(&request)?;
@@ -527,7 +538,7 @@ fn native_loopback() -> Result<()> {
     b.grants
         .lock()
         .unwrap()
-        .insert(a.id.key(), (Access::Full, "test".into()));
+        .insert(a.id.key(), (Access::Control, "test".into()));
     let mut c = connect(Some(Access::Full))?;
     drop(child.stdin.take());
     assert!(child.wait()?.success());

@@ -4,11 +4,16 @@ mod capture;
 mod codec;
 mod dashboard;
 mod desktop;
+mod discovery;
+mod easy;
 mod jobs;
 mod metrics;
 mod node;
 mod pool;
+#[cfg(test)]
+mod profile_tests;
 mod programs;
+mod store;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -38,6 +43,7 @@ struct Remote {
 }
 enum Event {
     Pair(Peer, String),
+    Found,
     Poll(Peer, Option<Stats>),
     Done(Peer, Reply),
     Desktop(desktop::Update),
@@ -51,6 +57,7 @@ struct App {
     port: String,
     profile: String,
     node: Option<Arc<Node>>,
+    restart: Option<(std::sync::Weak<Node>, Instant)>,
     rx: mpsc::Receiver<Message>,
     tx: mpsc::Sender<Message>,
     last: Instant,
@@ -59,8 +66,8 @@ struct App {
     selected: usize,
     tab: usize,
     addr: String,
-    secret: String,
-    discovery_port: String,
+    waiting: Option<Peer>,
+    confirm: Option<(Peer, String)>,
     status: String,
     remote_path: String,
     local_path: String,
@@ -87,6 +94,7 @@ impl App {
             port: "45331".into(),
             profile: "default".into(),
             node: None,
+            restart: None,
             rx,
             tx,
             last: Instant::now(),
@@ -94,10 +102,10 @@ impl App {
             remotes: vec![],
             selected: 0,
             tab: 0,
-            addr: "127.0.0.1:45332".into(),
-            secret: String::new(),
-            discovery_port: "45331".into(),
-            status: "Выберите интерфейс и запустите узел".into(),
+            addr: String::new(),
+            waiting: None,
+            confirm: None,
+            status: "Запуск узла".into(),
             remote_path: String::new(),
             local_path: String::new(),
             entries: vec![],
@@ -139,23 +147,31 @@ impl App {
                 }
                 continue;
             }
+            self.waiting = None;
             self.busy = false;
             self.status = "Готово".into();
             match event {
                 Err(e) => self.status = format!("Ошибка · {e:#}"),
                 Ok(Event::Pair(peer, access)) => {
+                    if !self
+                        .node
+                        .as_ref()
+                        .is_some_and(|n| n.known().1.iter().any(|d| d.peer.key == peer.key))
+                    {
+                        continue;
+                    }
                     self.remotes.retain(|r| r.peer.key != peer.key);
                     self.remotes.push(Remote {
                         peer,
                         history: History::new(),
                         online: false,
                         polling: false,
-                        worker: access == "Full",
+                        worker: matches!(access.as_str(), "Full" | "Control"),
                         access,
                     });
                     self.selected = self.remotes.len() - 1;
                     self.clear_selection();
-                    self.secret.clear();
+
                     self.status = format!("Подключено {}", peer.addr);
                 }
                 Ok(Event::Done(p, v))
@@ -178,7 +194,15 @@ impl App {
         {
             self.last = Instant::now();
             append(&mut self.local, n.stats.lock().unwrap().clone());
+            let seen = n.devices();
             for r in &mut self.remotes {
+                if !r.online
+                    && !r.polling
+                    && let Some(d) = seen.iter().find(|d| d.peer.key == r.peer.key)
+                {
+                    r.peer = d.peer;
+                }
+
                 if r.polling {
                     continue;
                 }
@@ -202,146 +226,6 @@ impl App {
         self.procs.clear();
         self.pending = None;
     }
-    fn start(&mut self, ui: &mut Ui) {
-        ui.add_space(35.);
-        ui.heading("Запуск узла");
-        ui.label("Закрытие окна завершит сеанс и сбросит доверие.");
-        ui.add_space(12.);
-        for (i, (ip, prefix)) in self.interfaces.iter().enumerate() {
-            ui.radio_value(
-                &mut self.bind,
-                i,
-                format!(
-                    "{ip}/{prefix}   {}",
-                    if i == 0 {
-                        "только этот ПК"
-                    } else {
-                        "локальная сеть"
-                    }
-                ),
-            );
-        }
-        field(ui, "Порт TCP и UDP", &mut self.port);
-        field(ui, "Имя профиля", &mut self.profile);
-        ui.label("Для LAN и предоставления полного доступа запустите EXE от имени администратора. Не открывайте порт в интернет.");
-        if ui.button("Запустить узел").clicked() {
-            let result = (|| -> anyhow::Result<Arc<Node>> {
-                anyhow::ensure!(
-                    !self.profile.is_empty()
-                        && self
-                            .profile
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
-                    "Профиль: латиница, цифры, - или _"
-                );
-                let profile = std::env::current_exe()?
-                    .with_file_name("profiles-plus")
-                    .join(&self.profile);
-                Node::start(
-                    Addr::new(self.interfaces[self.bind].0, self.port.parse()?),
-                    &profile,
-                )
-            })();
-            match result {
-                Ok(n) => {
-                    self.status = "Узел запущен".into();
-                    self.node = Some(n)
-                }
-                Err(e) => self.status = e.to_string(),
-            }
-        }
-    }
-    fn links(&mut self, ui: &mut Ui, n: &Node) {
-        ui.heading("Сопряжение");
-        ui.label("Передайте код этого сеанса владельцу второго устройства по доверенному каналу.");
-        let my = code(&n.id.key());
-        ui.horizontal(|ui| {
-            ui.monospace(&my);
-            if ui.button("Копировать код").clicked() {
-                ui.ctx().copy_text(my);
-            }
-        });
-        ui.separator();
-        field(ui, "Код второго ПК", &mut self.secret);
-        field(ui, "IPv4 и порт", &mut self.addr);
-        field(ui, "Порт поиска", &mut self.discovery_port);
-        ui.horizontal(|ui| {
-            for (find, label) in [
-                (false, "Добавить по адресу"),
-                (true, "Найти по коду и добавить"),
-            ] {
-                if ui
-                    .add_enabled(!self.busy, egui::Button::new(label))
-                    .clicked()
-                {
-                    let (addr, secret, port) = (
-                        self.addr.clone(),
-                        self.secret.clone(),
-                        self.discovery_port.clone(),
-                    );
-                    self.background(move |n| {
-                        let key = decode(&secret)?;
-                        anyhow::ensure!(key != n.id.key(), "Собственный код");
-                        let addr = if find {
-                            n.id.discover(key, port.parse()?)?
-                        } else {
-                            addr.trim().parse()?
-                        };
-                        let p = Peer { addr, key };
-                        let Reply::Ok(a) = n.call(p, Request::Pair, "")? else {
-                            anyhow::bail!("Отказ")
-                        };
-                        Ok(Event::Pair(p, a))
-                    });
-                }
-            }
-        });
-        ui.label("На принимающем ПК сверьте код инициатора. Для обратного управления повторите в другую сторону.");
-        ui.separator();
-        ui.heading("Входящие разрешения");
-        let grants = n.grants.lock().unwrap().clone();
-        if grants.is_empty() {
-            ui.label("Нет разрешений");
-        }
-        for (key, (access, ip)) in grants {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!("{ip} · {access:?}"));
-                ui.monospace(code(&key));
-                if ui.button("Отозвать").clicked() {
-                    n.revoke(key);
-                }
-            });
-        }
-        ui.separator();
-        ui.heading("Исходящие подключения");
-        let mut forget = None;
-        for (i, r) in self.remotes.iter().enumerate() {
-            ui.horizontal(|ui| {
-                ui.label(format!(
-                    "{} · {} · {}",
-                    r.peer.addr,
-                    r.access,
-                    if r.online {
-                        "на связи"
-                    } else {
-                        "нет связи"
-                    }
-                ));
-                if ui
-                    .add_enabled(!self.busy, egui::Button::new("Отключить"))
-                    .clicked()
-                {
-                    forget = Some(i);
-                }
-            });
-        }
-        if let Some(i) = forget {
-            self.remotes.remove(i);
-            self.selected = 0;
-            self.clear_selection();
-        }
-    }
-
     fn browser(&mut self, ui: &mut Ui, p: Peer) {
         field(ui, "На узле", &mut self.remote_path);
         field(ui, "На этом ПК", &mut self.local_path);
@@ -519,41 +403,52 @@ fn incoming(ui: &mut Ui, n: &Node) {
     let mut queue = n.prompts.lock().unwrap();
     queue.retain(|q| q.since.elapsed().as_secs() < 75);
     if let Some(q) = queue.front() {
-        ui.colored_label(
-            Color32::YELLOW,
-            format!("Входящий запрос от {} · сверьте код инициатора", q.source),
-        );
-        ui.monospace(code(&q.key));
+        if q.since.elapsed() < Duration::from_millis(300) {
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                    egui::UserAttentionType::Critical,
+                ));
+        }
+        let mut decision = None;
+        egui::Modal::new(egui::Id::new(("incoming",q.key,q.since))).show(ui.ctx(),|ui|{
+        ui.set_max_width(530.);
+        ui.heading(if q.pairing {"Запрос подключения"} else {"Запрос действия"});
+        ui.label(format!("От {} · ждёт подтверждения",q.source));
         egui::ScrollArea::vertical()
             .max_height(130.)
             .show(ui, |ui| {
                 ui.monospace(&q.request);
             });
-        let mut decision = None;
+
         ui.horizontal_wrapped(|ui| {
             if ui.button("Отклонить").clicked() {
                 decision = Some(None);
             }
             if q.pairing {
-                if ui.button("Только мониторинг").clicked() {
+                if ui.button("Разрешить · мониторинг").clicked() {
                     decision = Some(Some(Access::Monitor));
                 }
                 if ui
                     .add_enabled(
                         admin(),
-                        egui::Button::new("Полный доступ к файлам и процессам"),
+                        egui::Button::new("Разрешить · полный"),
                     )
                     .clicked()
                 {
                     decision = Some(Some(Access::Full));
+                }
+                if ui.add_enabled(admin(),egui::Button::new("Разрешить · полный + управление окнами")).clicked(){
+                    decision=Some(Some(Access::Control));
                 }
             } else if ui.button("Разрешить один раз").clicked() {
                 decision = Some(Some(Access::Full));
             }
         });
         if q.pairing {
+            if !admin(){ui.label("Для выдачи полного доступа запустите принимающий узел от администратора.");}
             ui.label("Полный доступ разрешает чтение всех доступных файлов. Запись, удаление и управление процессами требуют подтверждения.");
         }
+        });
         if let Some(a) = decision {
             let _ = queue.pop_front().unwrap().answer.send(a);
         }
@@ -567,6 +462,15 @@ impl eframe::App for App {
 impl App {
     fn render(&mut self, ctx: &egui::Context) {
         ctx.request_repaint_after(Duration::from_millis(200));
+        if let Some((old, since)) = &self.restart {
+            // Let the previous UI frame and UDP receive timeout release their sockets.
+            if since.elapsed() >= Duration::from_millis(350)
+                && (old.strong_count() == 0 || since.elapsed().as_secs() >= 5)
+            {
+                self.restart = None;
+                self.launch();
+            }
+        }
         self.tick();
         let node = self.node.clone();
         if self.desk.active
@@ -641,7 +545,11 @@ impl App {
     fn panel(&mut self, ui: &mut Ui, node: Option<Arc<Node>>) {
         ui.add_space(10.);
         let Some(n) = node else {
-            self.start(ui);
+            if self.restart.is_some() {
+                ui.spinner();
+            } else {
+                self.advanced(ui);
+            }
             return;
         };
         if let Some((p, r)) = self.pending.clone() {
@@ -748,7 +656,9 @@ fn main() -> eframe::Result {
         Box::new(|cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
             cc.egui_ctx.set_zoom_factor(1.1);
-            Ok(Box::new(App::new()))
+            let mut app = App::new();
+            app.launch();
+            Ok(Box::new(app))
         }),
     )
 }

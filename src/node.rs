@@ -1,5 +1,7 @@
+use crate::store::{Device, Settings};
 use crate::{actions::*, metrics::*, wire::*};
 use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
     fs::{File, OpenOptions},
@@ -8,20 +10,22 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
     time::{Duration, Instant, SystemTime},
 };
-const VERSION_ERROR: &str = "Несовместимая версия протокола. Обновите оба узла до OnePC Plus v3.";
+pub const VERSION_ERROR: &str =
+    "Несовместимая версия протокола. Обновите программу на обеих машинах до OnePC Plus v4.";
 pub fn admin() -> bool {
     unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Access {
     Monitor,
     Full,
+    Control,
 }
 pub struct Prompt {
     pub key: Key,
@@ -33,52 +37,105 @@ pub struct Prompt {
 }
 pub struct Node {
     pub id: Identity,
+    recent: Mutex<HashMap<Key, Instant>>,
+    pub name: String,
+    pub seen: Mutex<Vec<crate::discovery::Seen>>,
+    settings: Mutex<Settings>,
+    _lock: File,
+    pub network: Mutex<String>,
     pub stats: Mutex<Stats>,
     epochs: Mutex<HashMap<Key, usize>>,
     pub grants: Mutex<HashMap<Key, (Access, String)>>,
     pub prompts: Mutex<VecDeque<Prompt>>,
     log: Mutex<File>,
     pub events: Mutex<VecDeque<String>>,
+    stopped: AtomicBool,
     active: AtomicUsize,
     pub(crate) profile: std::path::PathBuf,
     pub tool: Mutex<Option<(String, Vec<String>)>>,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub struct Peer {
     pub addr: Addr,
     pub key: Key,
 }
 impl Node {
+    #[cfg(test)]
     pub fn start(addr: Addr, profile: &Path) -> Result<Arc<Self>> {
-        let prefix = interfaces()
-            .into_iter()
-            .find(|(ip, _)| ip == addr.ip())
-            .context("Выберите свой частный IPv4")?
-            .1;
+        Self::bind(Some(*addr.ip()), addr.port(), profile)
+    }
+    pub fn bind(
+        selected: Option<std::net::Ipv4Addr>,
+        mut port: u16,
+        profile: &Path,
+    ) -> Result<Arc<Self>> {
+        let mut nets = interfaces();
+        nets.sort();
+        nets.dedup();
+        nets.retain(|(ip, _)| selected.map_or(!ip.is_loopback(), |v| v == *ip));
+        if selected.is_none() && nets.is_empty() {
+            nets.push((std::net::Ipv4Addr::LOCALHOST, 32))
+        }
+        ensure!(!nets.is_empty(), "Выберите свой частный IPv4");
+        let mut listeners = vec![];
+        let mut errors = vec![];
+        for (ip, prefix) in nets {
+            let pair = (|| -> Result<_> {
+                let tcp = TcpListener::bind((ip, port))?;
+                let bound = tcp.local_addr()?.port();
+                let udp = UdpSocket::bind((ip, bound))?;
+                tcp.set_nonblocking(true)?;
+                udp.set_read_timeout(Some(Duration::from_millis(250)))?;
+                port = bound;
+                Ok((ip, prefix, tcp, udp))
+            })();
+            match pair {
+                Ok(pair) => listeners.push(pair),
+                Err(e) => errors.push(format!("{ip}:{port} · {e}")),
+            }
+        }
+        let warning = errors.join("\n");
         ensure!(
-            addr.ip().is_loopback() || admin(),
-            "LAN требует локального запуска администратором"
+            !listeners.is_empty(),
+            "Порт занят или недоступен. {warning}"
         );
-        let tcp = TcpListener::bind(addr)?;
-        let std::net::SocketAddr::V4(addr) = tcp.local_addr()? else {
-            bail!("IPv4")
-        };
-        let udp = UdpSocket::bind(addr)?;
-        tcp.set_nonblocking(true)?;
-        udp.set_read_timeout(Some(Duration::from_millis(250)))?;
+        let addr = Addr::new(listeners[0].0, port);
+        let nets = listeners.iter().map(|l| (l.0, l.1)).collect();
         std::fs::create_dir_all(profile)?;
+        let lock = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(profile.join("node.lock"))?;
+        lock.try_lock().context("Профиль уже открыт")?;
+        let settings = Settings::open(profile)?;
+        let grants = settings
+            .incoming
+            .iter()
+            .map(|d| (d.peer.key, (d.access, d.peer.addr.to_string())))
+            .collect();
         let log = OpenOptions::new()
             .create(true)
             .append(true)
             .open(profile.join("audit.log"))?;
         let node = Arc::new(Self {
-            id: Identity::new(addr, prefix)?,
+            recent: Mutex::default(),
+            id: Identity::load(addr, nets, &settings),
+            settings: Mutex::new(settings),
+            _lock: lock,
+            seen: Mutex::default(),
+            network: Mutex::new(warning),
+            name: sysinfo::System::host_name()
+                .ok()
+                .filter(|s| crate::discovery::valid(s))
+                .unwrap_or_else(|| "PC".into()),
             stats: Mutex::default(),
             epochs: Mutex::default(),
-            grants: Mutex::default(),
+            grants: Mutex::new(grants),
             prompts: Mutex::default(),
             log: Mutex::new(log),
             events: Mutex::default(),
+            stopped: AtomicBool::new(false),
             active: AtomicUsize::new(0),
             profile: profile.to_owned(),
             tool: Mutex::default(),
@@ -93,46 +150,54 @@ impl Node {
                 thread::sleep(Duration::from_secs(1));
             }
         });
-        let weak = Arc::downgrade(&node);
-        thread::spawn(move || {
-            let mut buf = [0; 256];
-            loop {
-                let packet = udp.recv_from(&mut buf);
-                let Some(n) = weak.upgrade() else { break };
-                if let Ok((len, std::net::SocketAddr::V4(from))) = packet
-                    && n.id.allows(*from.ip())
-                    && let Ok(reply) = n.id.answer(&buf[..len])
-                {
-                    let _ = udp.send_to(&reply, from);
-                }
-            }
-        });
-        let weak = Arc::downgrade(&node);
-        thread::spawn(move || {
-            loop {
-                let Some(n) = weak.upgrade() else { break };
-                match tcp.accept() {
-                    Ok((s, std::net::SocketAddr::V4(a)))
-                        if n.id.allows(*a.ip()) && n.active.load(Ordering::Relaxed) < 24 =>
-                    {
-                        n.active.fetch_add(1, Ordering::Relaxed);
-                        thread::spawn(move || {
-                            if let Err(e) =
-                                n.id.handshake(s, None).and_then(|mut c| n.serve(&mut c, a))
-                            {
-                                let _ = n.audit(&format!("{a} ошибка {e}"));
-                            }
-                            n.active.fetch_sub(1, Ordering::Relaxed);
-                        });
+        for (ip, prefix, tcp, udp) in listeners {
+            node.listen(udp, ip, prefix);
+            let weak = Arc::downgrade(&node);
+            thread::spawn(move || {
+                loop {
+                    let Some(n) = weak.upgrade() else { break };
+                    if n.stopped() {
+                        break;
                     }
-                    _ => {
-                        drop(n);
-                        thread::sleep(Duration::from_millis(2));
+                    match tcp.accept() {
+                        Ok((s, std::net::SocketAddr::V4(a)))
+                            if same_subnet(ip, prefix, *a.ip())
+                                && n.active.load(Ordering::Relaxed) < 24 =>
+                        {
+                            n.active.fetch_add(1, Ordering::Relaxed);
+                            thread::spawn(move || {
+                                if let Err(e) = n.accept(s, a) {
+                                    let _ = n.audit(&format!("{a} ошибка {e}"));
+                                }
+                                n.active.fetch_sub(1, Ordering::Relaxed);
+                            });
+                        }
+                        _ => {
+                            drop(n);
+                            thread::sleep(Duration::from_millis(2));
+                        }
                     }
                 }
-            }
-        });
+            });
+        }
         Ok(node)
+    }
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+    pub fn shutdown(&self) {
+        // Serialize against persistence. A late approval must not restore access.
+        let _settings = self.settings.lock().unwrap();
+        self.stopped.store(true, Ordering::Release);
+        self.grants.lock().unwrap().clear();
+        self.prompts.lock().unwrap().clear();
+    }
+    pub fn receiving(&self, key: Key) -> bool {
+        self.recent
+            .lock()
+            .unwrap()
+            .get(&key)
+            .is_some_and(|at| at.elapsed().as_secs() < 5)
     }
     pub fn audit(&self, msg: &str) -> Result<()> {
         let line = format!(
@@ -148,10 +213,90 @@ impl Node {
         events.truncate(150);
         Ok(())
     }
-    pub fn revoke(&self, key: Key) {
+    pub fn known(&self) -> (Vec<Device>, Vec<Device>) {
+        let s = self.settings.lock().unwrap();
+        (s.incoming.clone(), s.outgoing.clone())
+    }
+    pub fn changed(&self, p: Peer, name: &str) -> bool {
+        let s = self.settings.lock().unwrap();
+        let all = s.incoming.iter().chain(&s.outgoing);
+        !all.clone().any(|d| d.peer.key == p.key)
+            && all
+                .into_iter()
+                .any(|d| d.peer.addr == p.addr || d.name.eq_ignore_ascii_case(name))
+    }
+    fn remember(&self, device: Device, incoming: bool, epoch: usize) -> Result<()> {
+        let mut s = self.settings.lock().unwrap();
+        ensure!(!self.stopped(), "Узел остановлен");
+        let key = device.peer.key;
+        ensure!(self.epoch(key) == epoch, "Разрешение отозвано");
+        let mut update = s.clone();
+        let list = if incoming {
+            &mut update.incoming
+        } else {
+            &mut update.outgoing
+        };
+        list.retain(|d| d.peer.key != key);
+        list.push(device.clone());
+        update.save(&self.profile)?;
+        *s = update;
+        if incoming {
+            self.grants
+                .lock()
+                .unwrap()
+                .insert(key, (device.access, device.peer.addr.to_string()));
+        }
+        Ok(())
+    }
+    fn epoch(&self, key: Key) -> usize {
+        self.epochs
+            .lock()
+            .unwrap()
+            .get(&key)
+            .copied()
+            .unwrap_or_default()
+    }
+    pub fn forget(&self, key: Key) -> Result<()> {
+        let mut s = self.settings.lock().unwrap();
         self.grants.lock().unwrap().remove(&key);
         *self.epochs.lock().unwrap().entry(key).or_default() += 1;
-        let _ = self.audit(&format!("Отзыв {}", code(&key)));
+        // Revoke immediately. On I/O failure keep a visible row for retry.
+        let mut update = s.clone();
+        update.incoming.retain(|d| d.peer.key != key);
+        update.outgoing.retain(|d| d.peer.key != key);
+        self.prompts.lock().unwrap().retain(|q| q.key != key);
+        let log = self.audit(&format!("Отзыв {}", code(&key)));
+        update
+            .save(&self.profile)
+            .context("Отзыв не записан на диск. Повторите перед выходом")?;
+        *s = update;
+        log
+    }
+    #[cfg(test)]
+    pub fn revoke(&self, key: Key) {
+        self.forget(key).unwrap()
+    }
+    pub fn pair(&self, p: Peer, name: String) -> Result<String> {
+        let epoch = self.epoch(p.key);
+        let Reply::Ok(answer) = self.call(p, Request::Pair, "")? else {
+            bail!(VERSION_ERROR)
+        };
+        let access = match answer.as_str() {
+            "Monitor" => Access::Monitor,
+            "Full" => Access::Full,
+            "Control" => Access::Control,
+            _ => bail!(VERSION_ERROR),
+        };
+        self.remember(
+            Device {
+                peer: p,
+                name,
+                access,
+            },
+            false,
+            epoch,
+        )?;
+        Ok(answer)
     }
     pub(crate) fn describe(r: &Request) -> String {
         match r {
@@ -164,23 +309,46 @@ impl Node {
     }
     fn ask(&self, key: Key, source: String, r: &Request) -> Result<Access> {
         let (answer, rx) = mpsc::channel();
-        self.prompts.lock().unwrap().push_back(Prompt {
+        // Never hold the prompt queue while reading settings (forget takes both).
+        let request = match r {
+            Request::EasyPair(name, port) => {
+                let peer = Peer {
+                    key,
+                    addr: Addr::new(source.parse()?, *port),
+                };
+                let warning = if self.changed(peer, name) {
+                    "ВНИМАНИЕ! Ключ знакомого устройства изменился. Проверьте замену на втором ПК. Старые права отзовите отдельно.\n"
+                } else {
+                    ""
+                };
+                format!(
+                    "{warning}ПК {name} ({source}:{port}) хочет подключиться. Разрешайте только свой ожидаемый запрос."
+                )
+            }
+            Request::Control(w) => format!(
+                "ОТДЕЛЬНОЕ РАЗРЕШЕНИЕ · показ окна и управление мышью и клавиатурой до отключения (Ctrl+Alt+F10)\n{w:?}"
+            ),
+            Request::Windows => "Показать список заголовков доступных окон (без управления)".into(),
+            Request::Batch(plan) => format!(
+                "Разрешить обработку очереди до отключения? Только доверенные данные и программы.\n{plan:?}"
+            ),
+            _ => format!("{r:?}"),
+        };
+        let mut queue = self.prompts.lock().unwrap();
+        ensure!(!self.stopped(), "Узел остановлен");
+        queue.push_back(Prompt {
             key,
             source,
-            request: match r {
-                Request::Control(w)=>format!("ОТДЕЛЬНОЕ РАЗРЕШЕНИЕ · показ окна и управление мышью и клавиатурой до отключения (Ctrl+Alt+F10)\n{w:?}"),
-                Request::Windows=>"Показать список заголовков доступных окон (без управления)".into(),
-                Request::Batch(plan)=>format!("Разрешить обработку очереди до отключения? Только доверенные данные и программы.\n{plan:?}"),
-                _=>format!("{r:?}")
-            },
-            pairing: matches!(r, Request::Pair),
+            request,
+            pairing: matches!(r, Request::EasyPair(..)),
             answer,
             since: Instant::now(),
         });
+        drop(queue);
         rx.recv_timeout(Duration::from_secs(75))?
             .context("Отклонено владельцем")
     }
-    fn serve(&self, c: &mut Channel, addr: Addr) -> Result<()> {
+    pub(crate) fn serve(&self, c: &mut Channel, addr: Addr) -> Result<()> {
         let key = c.peer;
         // Reject both legacy representations before asking for any grant.
         let raw: serde_json::Value = c.get(65536)?;
@@ -190,37 +358,51 @@ impl Node {
         let Ok(r) = serde_json::from_value::<Request>(raw) else {
             return c.put(&Reply::Error(VERSION_ERROR.into()));
         };
-        let r = if matches!(r, Request::PlusPair) {
-            Request::Pair
-        } else {
-            r
-        };
+        if matches!(r, Request::PlusPair | Request::Pair) {
+            return c.put(&Reply::Error(VERSION_ERROR.into()));
+        }
         let label = format!("{} {}", addr.ip(), code(&key));
         let polling = matches!(r, Request::Monitor);
         if !polling {
             self.audit(&format!("{label} {}", Self::describe(&r)))?;
         }
         let result = (|| -> Result<Reply> {
+            ensure!(!self.stopped(), "Узел остановлен");
             let access = || self.grants.lock().unwrap().get(&key).map(|g| g.0);
-            if matches!(r, Request::Pair) {
+            if let Request::EasyPair(ref name, port) = r {
+                ensure!(
+                    port > 0 && crate::discovery::valid(name),
+                    "Неверное имя или порт"
+                );
+                let peer = Peer {
+                    key,
+                    addr: Addr::new(*addr.ip(), port),
+                };
+                let epoch = self.epoch(key);
                 let a = if let Some(a) = access() {
                     a
                 } else {
-                    let a = self.ask(key, addr.to_string(), &r)?;
+                    let a = self.ask(key, addr.ip().to_string(), &r)?;
                     ensure!(
-                        a != Access::Full || admin() || (cfg!(test) && addr.ip().is_loopback()),
+                        a == Access::Monitor || admin() || (cfg!(test) && addr.ip().is_loopback()),
                         "Требуются права администратора"
                     );
-                    self.grants
-                        .lock()
-                        .unwrap()
-                        .insert(key, (a, addr.ip().to_string()));
+                    self.remember(
+                        Device {
+                            peer,
+                            name: name.clone(),
+                            access: a,
+                        },
+                        true,
+                        epoch,
+                    )?;
                     a
                 };
-                return Ok(Reply::Ok(format!("v3:{a:?}")));
+                return Ok(Reply::Ok(format!("v4:{a:?}")));
             }
             ensure!(access().is_some(), "Сначала сопряжение");
             if polling {
+                self.recent.lock().unwrap().insert(key, Instant::now());
                 return Ok(Reply::Stats(self.stats.lock().unwrap().clone()));
             }
             let generation = || {
@@ -233,8 +415,17 @@ impl Node {
             };
             let epoch = generation();
             let check = || {
+                ensure!(!self.stopped(), "Узел остановлен");
                 ensure!(epoch == generation(), "Разрешения изменены");
-                ensure!(access() == Some(Access::Full), "Полный доступ не разрешён");
+                let level = access();
+                ensure!(
+                    matches!(level, Some(Access::Full | Access::Control)),
+                    "Полный доступ не разрешён"
+                );
+                ensure!(
+                    admin() || (cfg!(test) && addr.ip().is_loopback()),
+                    "Перезапустите принимающий узел от администратора"
+                );
                 Ok(())
             };
             check()?;
@@ -245,6 +436,10 @@ impl Node {
                 }
                 Request::Control(_) | Request::Windows | Request::Batch(_) => {
                     if let Request::Control(w) = &r {
+                        ensure!(
+                            access() == Some(Access::Control),
+                            "Управление окнами не разрешено"
+                        );
                         w.verify()?;
                     }
                     self.ask(key, addr.to_string(), &r)?;
@@ -363,7 +558,7 @@ impl Node {
             _ => {}
         }
         if matches!(r, Request::Pair) {
-            c.put(&Request::PlusPair)?;
+            c.put(&Request::EasyPair(self.name.clone(), self.id.addr.port()))?;
         } else {
             c.put(&r)?;
         }
@@ -375,7 +570,7 @@ impl Node {
         };
         match (r, get(&mut c)?) {
             (Request::Pair, Reply::Ok(v)) => Ok(Reply::Ok(
-                v.strip_prefix("v3:").context(VERSION_ERROR)?.into(),
+                v.strip_prefix("v4:").context(VERSION_ERROR)?.into(),
             )),
             (Request::Read(_), Reply::Size(size)) => {
                 save(&mut c, local, size, || Ok(()), progress)?;

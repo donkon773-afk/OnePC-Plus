@@ -1,11 +1,13 @@
-use anyhow::{Result, bail, ensure};
+#[cfg(test)]
+use anyhow::bail;
+use anyhow::{Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use serde::{Serialize, de::DeserializeOwned};
 use snow::{Builder, Keypair, TransportState};
 use socket2::{Domain, Socket, Type};
 use std::{
     io::{Read, Write},
-    net::{Ipv4Addr, SocketAddrV4, TcpStream, UdpSocket},
+    net::{Ipv4Addr, SocketAddrV4, TcpStream},
     time::Duration,
 };
 
@@ -14,6 +16,7 @@ pub type Key = [u8; 32];
 pub fn code(k: &[u8]) -> String {
     B64.encode(k)
 }
+#[cfg(test)]
 pub fn decode(s: &str) -> Result<Key> {
     B64.decode(s.trim())?
         .try_into()
@@ -29,37 +32,64 @@ fn builder(discovery: bool) -> Builder<'static> {
 pub struct Identity {
     pair: Keypair,
     pub addr: Addr,
-    prefix: u8,
+    pub nets: Vec<(Ipv4Addr, u8)>,
+}
+pub fn generate() -> Result<Keypair> {
+    Ok(builder(false).generate_keypair()?)
+}
+pub(crate) fn same_subnet(mine: Ipv4Addr, prefix: u8, ip: Ipv4Addr) -> bool {
+    if mine.is_loopback() {
+        return ip == mine;
+    }
+    mine.is_private()
+        && ip.is_private()
+        && (u32::from(mine) ^ u32::from(ip)).leading_zeros() >= prefix.into()
 }
 impl Identity {
+    pub fn load(addr: Addr, nets: Vec<(Ipv4Addr, u8)>, s: &crate::store::Settings) -> Self {
+        Self {
+            addr,
+            nets,
+            pair: Keypair {
+                private: s.private.to_vec(),
+                public: s.public.to_vec(),
+            },
+        }
+    }
+    pub fn route(&self, ip: Ipv4Addr) -> Result<Ipv4Addr> {
+        self.nets
+            .iter()
+            .filter(|(mine, prefix)| same_subnet(*mine, *prefix, ip))
+            .max_by_key(|n| n.1)
+            .map(|n| n.0)
+            .ok_or_else(|| anyhow::anyhow!("Адрес вне локальной подсети"))
+    }
+    #[cfg(test)]
     pub fn new(addr: Addr, prefix: u8) -> Result<Self> {
         ensure!((1..=32).contains(&prefix));
         Ok(Self {
             pair: builder(false).generate_keypair()?,
             addr,
-            prefix,
+            nets: vec![(*addr.ip(), prefix)],
         })
     }
     pub fn key(&self) -> Key {
         self.pair.public.as_slice().try_into().unwrap()
     }
     pub fn allows(&self, ip: Ipv4Addr) -> bool {
-        let mine = *self.addr.ip();
-        if mine.is_loopback() {
-            return ip == mine;
-        }
-        ip.is_private() && (u32::from(mine) ^ u32::from(ip)).leading_zeros() >= self.prefix.into()
+        self.route(ip).is_ok()
     }
+    #[cfg(test)]
     pub fn discover(&self, key: Key, port: u16) -> Result<Addr> {
         let ip = *self.addr.ip();
         let target = if ip.is_loopback() {
             ip
         } else {
-            ensure!(self.prefix <= 30, "Используйте адрес");
-            Ipv4Addr::from(u32::from(ip) | (u32::MAX >> self.prefix))
+            ensure!(self.nets[0].1 <= 30, "Используйте адрес");
+            Ipv4Addr::from(u32::from(ip) | (u32::MAX >> self.nets[0].1))
         };
         ensure!(self.allows(target), "Используйте адрес в локальной подсети");
-        let sock = UdpSocket::bind((ip, 0))?;
+        let sock = std::net::UdpSocket::bind((ip, 0))?;
         sock.set_broadcast(true)?;
         sock.set_read_timeout(Some(Duration::from_secs(3)))?;
         let mut h = builder(true)
@@ -90,11 +120,14 @@ impl Identity {
         Ok(out[..n].to_vec())
     }
     pub fn connect(&self, addr: Addr, key: Key) -> Result<Channel> {
-        ensure!(self.allows(*addr.ip()), "Адрес вне выбранной подсети");
+        self.handshake(self.dial(addr)?, Some(key))
+    }
+    pub fn dial(&self, addr: Addr) -> Result<TcpStream> {
+        let source = self.route(*addr.ip())?;
         let socket = Socket::new(Domain::IPV4, Type::STREAM, None)?;
-        socket.bind(&Addr::new(*self.addr.ip(), 0).into())?;
+        socket.bind(&Addr::new(source, 0).into())?;
         socket.connect_timeout(&addr.into(), Duration::from_secs(3))?;
-        self.handshake(socket.into(), Some(key))
+        Ok(socket.into())
     }
     pub fn handshake(&self, mut stream: TcpStream, target: Option<Key>) -> Result<Channel> {
         stream.set_nonblocking(false)?;
@@ -189,4 +222,36 @@ impl Channel {
         ensure!(data.len() == size as usize);
         Ok(serde_json::from_slice(&data)?)
     }
+}
+
+// Each scan uses a fresh receiver key. Noise X hides the responder's name
+// and binds it to its static key. Discovery never creates a grant.
+fn announcement() -> Builder<'static> {
+    Builder::new("Noise_X_25519_ChaChaPoly_SHA256".parse().unwrap())
+        .prologue(b"OnePC Plus/announcement/4")
+}
+impl Identity {
+    pub fn announce(&self, recipient: &[u8], name: &str) -> Result<Vec<u8>> {
+        ensure!(recipient.len() == 32);
+        let mut state = announcement()
+            .local_private_key(&self.pair.private)
+            .remote_public_key(recipient)
+            .build_initiator()?;
+        let mut buf = vec![0; 512];
+        let n = state.write_message(name.as_bytes(), &mut buf)?;
+        buf.truncate(n);
+        Ok(buf)
+    }
+}
+pub fn announcement_info(private: &[u8], packet: &[u8]) -> Result<(Key, String)> {
+    let mut state = announcement()
+        .local_private_key(private)
+        .build_responder()?;
+    let mut buf = [0; 1024];
+    let n = state.read_message(packet, &mut buf)?;
+    let key = state
+        .get_remote_static()
+        .ok_or_else(|| anyhow::anyhow!("Нет ключа"))?
+        .try_into()?;
+    Ok((key, std::str::from_utf8(&buf[..n])?.to_owned()))
 }

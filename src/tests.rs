@@ -53,6 +53,10 @@ fn loopback() -> Result<()> {
     let mut legacy = a.id.connect(pb.addr, pb.key)?;
     legacy.put(&serde_json::json!({"Pair":null}))?;
     assert!(matches!(legacy.get::<Reply>(4096)?,Reply::Error(e) if e.contains("версия")));
+    let mut legacy = a.id.connect(pb.addr, pb.key)?;
+    legacy.put(&Request::PlusPair)?;
+    assert!(matches!(legacy.get::<Reply>(4096)?,Reply::Error(e) if e.contains("обеих машинах")));
+    assert!(b.prompts.lock().unwrap().is_empty());
     let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let std::net::SocketAddr::V4(addr) = listener.local_addr()? else {
         unreachable!()
@@ -64,7 +68,10 @@ fn loopback() -> Result<()> {
     };
     let server = thread::spawn(move || -> Result<()> {
         let mut channel = old.handshake(listener.accept()?.0, None)?;
-        assert!(matches!(channel.get::<Request>(4096)?, Request::PlusPair));
+        assert!(matches!(
+            channel.get::<Request>(4096)?,
+            Request::EasyPair(..)
+        ));
         channel.put(&Reply::Ok("Full".into()))
     });
     assert!(
@@ -297,3 +304,92 @@ fn loopback() -> Result<()> {
     Ok(())
 }
 use std::path::Path;
+
+#[test]
+fn easy_list_and_trust() -> Result<()> {
+    fs::create_dir_all("target")?;
+    let root = tempfile::tempdir_in("target")?;
+    let start = |profile: &str| {
+        Node::start(
+            Addr::new(Ipv4Addr::LOCALHOST, 0),
+            &root.path().join(profile),
+        )
+    };
+    let (a, b, c) = (start("A")?, start("B")?, start("C")?);
+    println!("Easy A {} B {} C {}", a.id.addr, b.id.addr, c.id.addr);
+    let peer = |node: &Node| Peer {
+        key: node.id.key(),
+        addr: node.id.addr,
+    };
+    let pb = peer(&b);
+    a.manual(pb.addr)?;
+    a.search(Ipv4Addr::LOCALHOST, 32, pb.addr.port())?;
+    a.search(Ipv4Addr::LOCALHOST, 32, c.id.addr.port())?;
+    let list = a.devices();
+    assert_eq!(list.len(), 2);
+    assert!(list.iter().any(|d| d.peer == pb && d.name == b.name));
+    assert!(a.known().1.is_empty() && b.known().0.is_empty());
+    let attempt = |sender: &Arc<Node>, answer: Option<Access>, changed: bool| -> Result<String> {
+        thread::scope(|scope| {
+            let h = scope.spawn(|| sender.pair(pb, b.name.clone()));
+            for _ in 0..500 {
+                let prompt = b.prompts.lock().unwrap().pop_front();
+                if let Some(q) = prompt {
+                    assert!(q.pairing && q.request.contains(&sender.name));
+                    assert_eq!(q.request.contains("изменился"), changed);
+                    assert!(sender.call(pb, Request::Monitor, "").is_err());
+                    q.answer.send(answer).unwrap();
+                    return h.join().unwrap();
+                }
+                if h.is_finished() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            bail!("no pairing prompt")
+        })
+    };
+    assert!(attempt(&a, None, false).is_err());
+    assert!(a.known().1.is_empty() && b.known().0.is_empty());
+    assert_eq!(attempt(&a, Some(Access::Monitor), false)?, "Monitor");
+    assert!(a.changed(
+        Peer {
+            key: c.id.key(),
+            ..pb
+        },
+        &b.name
+    ));
+    assert!(attempt(&c, None, true).is_err());
+    assert!(c.call(pb, Request::Monitor, "").is_err());
+    assert!(matches!(a.call(pb, Request::Monitor, "")?, Reply::Stats(_)));
+    let saved = crate::store::Settings::open(&a.profile)?;
+    assert_eq!(saved.outgoing[0].peer, pb);
+    b.forget(a.id.key())?;
+    assert!(a.call(pb, Request::Monitor, "").is_err());
+    assert!(
+        crate::store::Settings::open(&b.profile)?
+            .incoming
+            .is_empty()
+    );
+    a.forget(pb.key)?;
+    assert!(
+        crate::store::Settings::open(&a.profile)?
+            .outgoing
+            .is_empty()
+    );
+    for d in a.seen.lock().unwrap().iter_mut() {
+        d.last -= Duration::from_secs(15);
+    }
+    assert!(a.devices().is_empty());
+    assert!(!same_subnet(
+        "192.168.1.1".parse()?,
+        24,
+        "192.168.2.3".parse()?
+    ));
+    assert!(!same_subnet(
+        "172.31.1.1".parse()?,
+        8,
+        "172.32.0.2".parse()?
+    ));
+    Ok(())
+}

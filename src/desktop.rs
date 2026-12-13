@@ -522,7 +522,7 @@ impl App {
         )];
         for r in &self.remotes {
             if r.online
-                && r.access == "Full"
+                && matches!(r.access.as_str(), "Full" | "Control")
                 && let Some(s) = r.history.back()
             {
                 hosts.push(Host::new(Some(r.peer), s))
