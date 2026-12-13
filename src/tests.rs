@@ -50,6 +50,9 @@ fn loopback() -> Result<()> {
     let mut legacy = a.id.connect(pb.addr, pb.key)?;
     legacy.put(&Request::Pair)?;
     assert!(matches!(legacy.get::<Reply>(4096)?,Reply::Error(e) if e.contains("версия")));
+    let mut legacy = a.id.connect(pb.addr, pb.key)?;
+    legacy.put(&serde_json::json!({"Pair":null}))?;
+    assert!(matches!(legacy.get::<Reply>(4096)?,Reply::Error(e) if e.contains("версия")));
     let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let std::net::SocketAddr::V4(addr) = listener.local_addr()? else {
         unreachable!()
@@ -61,7 +64,7 @@ fn loopback() -> Result<()> {
     };
     let server = thread::spawn(move || -> Result<()> {
         let mut channel = old.handshake(listener.accept()?.0, None)?;
-        assert!(matches!(channel.get::<Request>(4096)?, Request::Pair));
+        assert!(matches!(channel.get::<Request>(4096)?, Request::PlusPair));
         channel.put(&Reply::Ok("Full".into()))
     });
     assert!(
@@ -92,10 +95,21 @@ fn loopback() -> Result<()> {
     approve(&a, &b, pb, Request::Pair, "", Some(Access::Monitor))?;
     assert!(a.call(pb, Request::Processes, "").is_err());
     assert!(a.call(pb, Request::Programs, "").is_err());
+    assert!(a.call(pb, Request::Windows, "").is_err());
+    assert!(a.call(pb, Request::VideoTools, "").is_err());
     b.revoke(a.id.key());
     for n in [&b, &c] {
         approve(&a, n, peer(n), Request::Pair, "", Some(Access::Full))?;
     }
+    let denied = approve(&a, &b, pb, Request::Windows, "", None).unwrap_err();
+    assert!(denied.to_string().contains("Отклонено"));
+    let invalid = Request::Control(crate::capture::Window {
+        handle: 0,
+        pid: 0,
+        title: "test".into(),
+    });
+    assert!(a.call(pb, invalid.clone(), "").is_err());
+    assert!(b.prompts.lock().unwrap().is_empty());
     let path = |f: &str| dir.join(f).display().to_string().replace('/', "\\");
     let src = path("A/исходник.bin");
     let dst = path("B/test.bin");
@@ -272,6 +286,12 @@ fn loopback() -> Result<()> {
     assert!(a.call(pb, Request::Monitor, "").is_err());
     assert!(a.call(pb, Request::Programs, "").is_err());
     assert!(a.call(pb, Request::Console(src, vec![]), "").is_err());
+    assert!(
+        a.call(pb, invalid, "")
+            .unwrap_err()
+            .to_string()
+            .contains("сопряжение")
+    );
     assert!(a.call(pc, Request::Monitor, "").is_ok());
     assert!(fs::read_to_string(path("B/audit.log"))?.contains("Отзыв"));
     Ok(())

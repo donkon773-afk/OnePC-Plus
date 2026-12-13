@@ -14,8 +14,7 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime},
 };
-const VERSION_ERROR: &str =
-    "Несовместимая версия протокола. Обновите оба узла до OnePC Desktop v2.";
+const VERSION_ERROR: &str = "Несовместимая версия протокола. Обновите оба узла до OnePC Plus v3.";
 pub fn admin() -> bool {
     unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
 }
@@ -35,6 +34,7 @@ pub struct Prompt {
 pub struct Node {
     pub id: Identity,
     pub stats: Mutex<Stats>,
+    epochs: Mutex<HashMap<Key, usize>>,
     pub grants: Mutex<HashMap<Key, (Access, String)>>,
     pub prompts: Mutex<VecDeque<Prompt>>,
     log: Mutex<File>,
@@ -74,6 +74,7 @@ impl Node {
         let node = Arc::new(Self {
             id: Identity::new(addr, prefix)?,
             stats: Mutex::default(),
+            epochs: Mutex::default(),
             grants: Mutex::default(),
             prompts: Mutex::default(),
             log: Mutex::new(log),
@@ -149,10 +150,13 @@ impl Node {
     }
     pub fn revoke(&self, key: Key) {
         self.grants.lock().unwrap().remove(&key);
+        *self.epochs.lock().unwrap().entry(key).or_default() += 1;
         let _ = self.audit(&format!("Отзыв {}", code(&key)));
     }
     pub(crate) fn describe(r: &Request) -> String {
         match r {
+            Request::Control(w) => format!("Управление окном PID {}", w.pid),
+            Request::Batch(_) => "Очередь расчётов".into(),
             Request::Console(exe, args) => format!("Console({exe:?}, {} арг.)", args.len()),
             Request::Run(exe, args) => format!("Run({exe:?}, {} арг.)", args.len()),
             _ => format!("{r:?}"),
@@ -163,7 +167,12 @@ impl Node {
         self.prompts.lock().unwrap().push_back(Prompt {
             key,
             source,
-            request: format!("{r:?}"),
+            request: match r {
+                Request::Control(w)=>format!("ОТДЕЛЬНОЕ РАЗРЕШЕНИЕ · показ окна и управление мышью и клавиатурой до отключения (Ctrl+Alt+F10)\n{w:?}"),
+                Request::Windows=>"Показать список заголовков доступных окон (без управления)".into(),
+                Request::Batch(plan)=>format!("Разрешить обработку очереди до отключения? Только доверенные данные и программы.\n{plan:?}"),
+                _=>format!("{r:?}")
+            },
             pairing: matches!(r, Request::Pair),
             answer,
             since: Instant::now(),
@@ -173,14 +182,18 @@ impl Node {
     }
     fn serve(&self, c: &mut Channel, addr: Addr) -> Result<()> {
         let key = c.peer;
-        // A v1 client serializes the unit variant as "Pair". The object form
-        // is also accepted by v1 serde, so both ends can report a version mismatch.
+        // Reject both legacy representations before asking for any grant.
         let raw: serde_json::Value = c.get(65536)?;
-        if raw == "Pair" {
+        if raw == "Pair" || raw.get("Pair").is_some() {
             return c.put(&Reply::Error(VERSION_ERROR.into()));
         }
         let Ok(r) = serde_json::from_value::<Request>(raw) else {
             return c.put(&Reply::Error(VERSION_ERROR.into()));
+        };
+        let r = if matches!(r, Request::PlusPair) {
+            Request::Pair
+        } else {
+            r
         };
         let label = format!("{} {}", addr.ip(), code(&key));
         let polling = matches!(r, Request::Monitor);
@@ -204,17 +217,53 @@ impl Node {
                         .insert(key, (a, addr.ip().to_string()));
                     a
                 };
-                return Ok(Reply::Ok(format!("v2:{a:?}")));
+                return Ok(Reply::Ok(format!("v3:{a:?}")));
             }
             ensure!(access().is_some(), "Сначала сопряжение");
             if polling {
                 return Ok(Reply::Stats(self.stats.lock().unwrap().clone()));
             }
+            let generation = || {
+                self.epochs
+                    .lock()
+                    .unwrap()
+                    .get(&key)
+                    .copied()
+                    .unwrap_or_default()
+            };
+            let epoch = generation();
             let check = || {
+                ensure!(epoch == generation(), "Разрешения изменены");
                 ensure!(access() == Some(Access::Full), "Полный доступ не разрешён");
                 Ok(())
             };
             check()?;
+            match &r {
+                Request::VideoTools => {
+                    crate::pool::tools()?;
+                    return Ok(Reply::Ready);
+                }
+                Request::Control(_) | Request::Windows | Request::Batch(_) => {
+                    if let Request::Control(w) = &r {
+                        w.verify()?;
+                    }
+                    self.ask(key, addr.to_string(), &r)?;
+                    check()?;
+                    return match r {
+                        Request::Windows => Ok(Reply::Windows(crate::capture::list())),
+                        Request::Control(w) => {
+                            self.audit(&format!(
+                                "{label} · разрешено управление окном PID {}",
+                                w.pid
+                            ))?;
+                            crate::capture::serve(c, w, check)
+                        }
+                        Request::Batch(plan) => crate::pool::serve(self, c, plan, check),
+                        _ => unreachable!(),
+                    };
+                }
+                _ => (),
+            }
             if let Request::Compute(Job::External, size) = r {
                 let (exe, args) = self
                     .tool
@@ -314,7 +363,7 @@ impl Node {
             _ => {}
         }
         if matches!(r, Request::Pair) {
-            c.put(&serde_json::json!({"Pair":null}))?;
+            c.put(&Request::PlusPair)?;
         } else {
             c.put(&r)?;
         }
@@ -326,7 +375,7 @@ impl Node {
         };
         match (r, get(&mut c)?) {
             (Request::Pair, Reply::Ok(v)) => Ok(Reply::Ok(
-                v.strip_prefix("v2:").context(VERSION_ERROR)?.into(),
+                v.strip_prefix("v3:").context(VERSION_ERROR)?.into(),
             )),
             (Request::Read(_), Reply::Size(size)) => {
                 save(&mut c, local, size, || Ok(()), progress)?;

@@ -57,6 +57,8 @@ pub(super) enum Update {
 }
 #[derive(Default)]
 pub(super) struct Desktop {
+    view: view::Viewer,
+    pool: pool::Panel,
     pub active: bool,
     tab: usize,
     data: HashMap<Target, Snapshot>,
@@ -610,9 +612,16 @@ impl App {
                 if ui.button("В окно · Esc").clicked() {
                     exit = true
                 }
-                for (i, name) in ["Пуск", "Проводник", "Процессы", "Ресурсы"]
-                    .iter()
-                    .enumerate()
+                for (i, name) in [
+                    "Пуск",
+                    "Проводник",
+                    "Процессы",
+                    "Ресурсы",
+                    "Окна",
+                    "Расчёты",
+                ]
+                .iter()
+                .enumerate()
                 {
                     ui.selectable_value(&mut self.desk.tab, i, *name);
                 }
@@ -623,6 +632,9 @@ impl App {
             });
             ui.add_space(5.);
         });
+        if exit || self.desk.tab != 4 {
+            self.desk.view.stop()
+        }
         if exit {
             self.desk.active = false;
             self.desk.pending = None;
@@ -631,7 +643,7 @@ impl App {
         }
         egui::TopBottomPanel::top("desktop_header").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.heading("OnePC");
+                ui.heading("OnePC Plus");
                 if ui
                     .add_enabled(
                         !self.busy && self.desk.pending.is_none(),
@@ -670,6 +682,16 @@ impl App {
                     ui.set_min_width(ui.available_width());
                     if let Some(action) = self.desk.pending.clone() {
                         self.confirm_desktop(ui, &hosts, action);
+                        return;
+                    }
+                    if self.desk.tab >= 4 {
+                        let peers = hosts.iter().filter_map(|h| h.id).collect::<Vec<_>>();
+                        let node = self.node.as_ref().unwrap();
+                        if self.desk.tab == 4 {
+                            self.desk.view.ui(ui, node, &peers)
+                        } else {
+                            self.desk.pool.ui(ui, node, &peers)
+                        }
                         return;
                     }
                     if self.desk.tab == 3 {
@@ -785,7 +807,7 @@ pub(crate) mod tests {
             .next()
             .unwrap()
             .clone();
-        for tab in 0..4 {
+        for tab in 0..6 {
             app.desk.tab = tab;
             let output = ctx.run(Default::default(), |ctx| app.render(ctx));
             assert!(!output.shapes.is_empty());

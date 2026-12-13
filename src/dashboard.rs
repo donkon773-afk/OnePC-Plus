@@ -77,7 +77,7 @@ pub fn details(ui: &mut Ui, h: &History) {
         row(
             ui,
             format!(
-                "{name}   {}   VRAM OnePC {} ГиБ · всего {} ГиБ",
+                "{name}   {}   VRAM OnePC Plus {} ГиБ · всего {} ГиБ",
                 v.map(|x| format!("{x:.1}%")).unwrap_or("—".into()),
                 mem(*used),
                 mem(*total)

@@ -17,6 +17,11 @@ use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub enum Request {
     Pair,
+    PlusPair,
+    Windows,
+    Control(crate::capture::Window),
+    VideoTools,
+    Batch(crate::pool::Plan),
     Monitor,
     List(String),
     Read(String),
@@ -46,6 +51,7 @@ pub enum Reply {
     Size(u64),
     Programs(Vec<(String, String)>),
     Output(String),
+    Windows(Vec<crate::capture::Window>),
     Ready,
     Error(String),
 }

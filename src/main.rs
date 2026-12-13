@@ -1,14 +1,18 @@
 #![windows_subsystem = "windows"]
 mod actions;
+mod capture;
+mod codec;
 mod dashboard;
 mod desktop;
 mod jobs;
 mod metrics;
 mod node;
+mod pool;
 mod programs;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod view;
 mod wire;
 
 use actions::*;
@@ -80,7 +84,7 @@ impl App {
             desk: Default::default(),
             interfaces: interfaces(),
             bind: 0,
-            port: "45321".into(),
+            port: "45331".into(),
             profile: "default".into(),
             node: None,
             rx,
@@ -90,9 +94,9 @@ impl App {
             remotes: vec![],
             selected: 0,
             tab: 0,
-            addr: "127.0.0.1:45322".into(),
+            addr: "127.0.0.1:45332".into(),
             secret: String::new(),
-            discovery_port: "45321".into(),
+            discovery_port: "45331".into(),
             status: "Выберите интерфейс и запустите узел".into(),
             remote_path: String::new(),
             local_path: String::new(),
@@ -231,7 +235,7 @@ impl App {
                     "Профиль: латиница, цифры, - или _"
                 );
                 let profile = std::env::current_exe()?
-                    .with_file_name("profiles")
+                    .with_file_name("profiles-plus")
                     .join(&self.profile);
                 Node::start(
                     Addr::new(self.interfaces[self.bind].0, self.port.parse()?),
@@ -574,7 +578,7 @@ impl App {
         egui::TopBottomPanel::top("header").show(ctx, |ui| {
             ui.add_space(7.);
             ui.horizontal_wrapped(|ui| {
-                ui.heading("OnePC");
+                ui.heading("OnePC Plus");
                 if let Some(n) = &node {
                     ui.colored_label(Color32::LIGHT_GREEN, format!("●  {}", n.id.addr));
                     ui.label(if admin() {
@@ -739,7 +743,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "OnePC",
+        "OnePC Plus",
         options,
         Box::new(|cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
