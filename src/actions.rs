@@ -23,6 +23,8 @@ pub enum Request {
     Write(String, u64),
     Delete(String),
     MakeDir(String),
+    Programs,
+    Console(String, Vec<String>),
     Processes,
     Run(String, Vec<String>),
     Stop(Process),
@@ -42,6 +44,8 @@ pub enum Reply {
     Entries(Vec<(String, bool)>),
     Processes(Vec<Process>),
     Size(u64),
+    Programs(Vec<(String, String)>),
+    Output(String),
     Ready,
     Error(String),
 }
@@ -124,7 +128,9 @@ pub fn send_file(
     f: &mut File,
     mut left: u64,
     check: impl Fn() -> Result<()>,
+    progress: impl Fn(u64, u64),
 ) -> Result<()> {
+    let total = left;
     let mut buf = vec![0; BLOCK];
     while left > 0 {
         check()?;
@@ -132,6 +138,7 @@ pub fn send_file(
         f.read_exact(&mut buf[..n])?;
         c.send(&buf[..n])?;
         left -= n as u64;
+        progress(total - left, total);
     }
     // A distinct authenticated terminator prevents an error response from
     // being persisted as the last short data block on a failed transfer.
@@ -153,11 +160,28 @@ pub fn receive(
     ensure!(c.recv()?.is_empty(), "Передача не завершена");
     check()
 }
-pub fn save(c: &mut Channel, path: &str, size: u64, check: impl Fn() -> Result<()>) -> Result<()> {
+pub fn save(
+    c: &mut Channel,
+    path: &str,
+    size: u64,
+    check: impl Fn() -> Result<()>,
+    progress: impl Fn(u64, u64),
+) -> Result<()> {
     let p = checked(path)?;
     ensure!(!p.try_exists()?, "Файл уже существует");
     let mut tmp = tempfile::NamedTempFile::new_in(p.parent().context("Нет папки")?)?;
-    receive(c, size, |b| Ok(tmp.write_all(b)?), &check)?;
+    let mut done = 0;
+    receive(
+        c,
+        size,
+        |b| {
+            tmp.write_all(b)?;
+            done += b.len() as u64;
+            progress(done, size);
+            Ok(())
+        },
+        &check,
+    )?;
     check()?;
     tmp.persist_noclobber(p)?;
     Ok(())
@@ -197,15 +221,33 @@ pub fn execute(c: &mut Channel, r: Request, check: impl Fn() -> Result<()>) -> R
             let mut f = File::open(checked(&path)?)?;
             let size = f.metadata()?.len();
             c.put(&Reply::Size(size))?;
-            send_file(c, &mut f, size, check)?;
+            send_file(c, &mut f, size, check, |_, _| {})?;
             Ok(Reply::Ok(format!("{size} байт")))
         }
         Request::Write(path, size) => {
             ensure!(!checked(&path)?.try_exists()?, "Файл уже существует");
             c.put(&Reply::Ready)?;
-            save(c, &path, size, check)?;
+            save(c, &path, size, check, |_, _| {})?;
             Ok(Reply::Ok(format!("{size} байт")))
         }
+        Request::Compute(job, size) => {
+            c.put(&Reply::Ready)?;
+            let hash = compute(job, |consume| receive(c, size, consume, &check))?;
+            Ok(Reply::Ok(hash))
+        }
+        other => standalone(other, check),
+    }
+}
+pub fn standalone(r: Request, check: impl Fn() -> Result<()>) -> Result<Reply> {
+    check()?;
+    match r {
+        Request::List(path) => list(&path),
+        Request::Programs => {
+            let programs = crate::programs::scan()?;
+            check()?;
+            Ok(Reply::Programs(programs))
+        }
+        Request::Console(path, args) => crate::programs::console(path, args, check),
         Request::MakeDir(path) => {
             fs::create_dir(checked(&path)?)?;
             Ok(Reply::Ok("Папка создана".into()))
@@ -267,11 +309,6 @@ pub fn execute(c: &mut Channel, r: Request, check: impl Fn() -> Result<()>) -> R
                 "Не удалось завершить процесс"
             );
             Ok(Reply::Ok(format!("Завершён PID {pid}")))
-        }
-        Request::Compute(job, size) => {
-            c.put(&Reply::Ready)?;
-            let hash = compute(job, |consume| receive(c, size, consume, &check))?;
-            Ok(Reply::Ok(hash))
         }
         _ => anyhow::bail!("Неизвестная операция"),
     }

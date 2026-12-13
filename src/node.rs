@@ -14,6 +14,8 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime},
 };
+const VERSION_ERROR: &str =
+    "Несовместимая версия протокола. Обновите оба узла до OnePC Desktop v2.";
 pub fn admin() -> bool {
     unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
 }
@@ -38,10 +40,10 @@ pub struct Node {
     log: Mutex<File>,
     pub events: Mutex<VecDeque<String>>,
     active: AtomicUsize,
-    profile: std::path::PathBuf,
+    pub(crate) profile: std::path::PathBuf,
     pub tool: Mutex<Option<(String, Vec<String>)>>,
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct Peer {
     pub addr: Addr,
     pub key: Key,
@@ -149,8 +151,9 @@ impl Node {
         self.grants.lock().unwrap().remove(&key);
         let _ = self.audit(&format!("Отзыв {}", code(&key)));
     }
-    fn describe(r: &Request) -> String {
+    pub(crate) fn describe(r: &Request) -> String {
         match r {
+            Request::Console(exe, args) => format!("Console({exe:?}, {} арг.)", args.len()),
             Request::Run(exe, args) => format!("Run({exe:?}, {} арг.)", args.len()),
             _ => format!("{r:?}"),
         }
@@ -170,7 +173,15 @@ impl Node {
     }
     fn serve(&self, c: &mut Channel, addr: Addr) -> Result<()> {
         let key = c.peer;
-        let r: Request = c.get(65536)?;
+        // A v1 client serializes the unit variant as "Pair". The object form
+        // is also accepted by v1 serde, so both ends can report a version mismatch.
+        let raw: serde_json::Value = c.get(65536)?;
+        if raw == "Pair" {
+            return c.put(&Reply::Error(VERSION_ERROR.into()));
+        }
+        let Ok(r) = serde_json::from_value::<Request>(raw) else {
+            return c.put(&Reply::Error(VERSION_ERROR.into()));
+        };
         let label = format!("{} {}", addr.ip(), code(&key));
         let polling = matches!(r, Request::Monitor);
         if !polling {
@@ -193,7 +204,7 @@ impl Node {
                         .insert(key, (a, addr.ip().to_string()));
                     a
                 };
-                return Ok(Reply::Ok(format!("{a:?}")));
+                return Ok(Reply::Ok(format!("v2:{a:?}")));
             }
             ensure!(access().is_some(), "Сначала сопряжение");
             if polling {
@@ -258,6 +269,7 @@ impl Node {
                 r,
                 Request::MakeDir(_)
                     | Request::Delete(_)
+                    | Request::Console(..)
                     | Request::Run(..)
                     | Request::Stop(_)
                     | Request::Write(..)
@@ -278,6 +290,15 @@ impl Node {
         c.put(&reply)
     }
     pub fn call(&self, p: Peer, r: Request, local: &str) -> Result<Reply> {
+        self.transfer(p, r, local, |_, _| {})
+    }
+    pub fn transfer(
+        &self,
+        p: Peer,
+        r: Request,
+        local: &str,
+        progress: impl Fn(u64, u64),
+    ) -> Result<Reply> {
         if !matches!(r, Request::Monitor) {
             self.audit(&format!(
                 "→ {} {} {}",
@@ -287,7 +308,16 @@ impl Node {
             ))?;
         }
         let mut c = self.id.connect(p.addr, p.key)?;
-        c.put(&r)?;
+        match r {
+            Request::Monitor => c.read_timeout(3)?,
+            Request::Console(..) => c.read_timeout(145)?, // 75s approval + 60s execution + pipe drains
+            _ => {}
+        }
+        if matches!(r, Request::Pair) {
+            c.put(&serde_json::json!({"Pair":null}))?;
+        } else {
+            c.put(&r)?;
+        }
         let get = |c: &mut Channel| -> Result<Reply> {
             match c.get(32 * 1024 * 1024)? {
                 Reply::Error(e) => bail!("{e}"),
@@ -295,13 +325,16 @@ impl Node {
             }
         };
         match (r, get(&mut c)?) {
+            (Request::Pair, Reply::Ok(v)) => Ok(Reply::Ok(
+                v.strip_prefix("v2:").context(VERSION_ERROR)?.into(),
+            )),
             (Request::Read(_), Reply::Size(size)) => {
-                save(&mut c, local, size, || Ok(()))?;
+                save(&mut c, local, size, || Ok(()), progress)?;
                 get(&mut c)
             }
             (Request::Write(_, size) | Request::Compute(_, size), Reply::Ready) => {
                 let mut f = File::open(checked(local)?)?;
-                send_file(&mut c, &mut f, size, || Ok(()))?;
+                send_file(&mut c, &mut f, size, || Ok(()), progress)?;
                 get(&mut c)
             }
             (_, other) => Ok(other),

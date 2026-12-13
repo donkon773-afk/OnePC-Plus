@@ -34,6 +34,7 @@ fn sleeper() {
 
 #[test]
 fn loopback() -> Result<()> {
+    fs::create_dir_all(std::env::current_dir()?.join("target"))?;
     let root = tempfile::Builder::new()
         .prefix("onepc-")
         .tempdir_in(std::env::current_dir()?.join("target"))?;
@@ -46,6 +47,30 @@ fn loopback() -> Result<()> {
     };
     let (pb, pc) = (peer(&b), peer(&c));
     println!("A {} B {} C {}", a.id.addr, pb.addr, pc.addr);
+    let mut legacy = a.id.connect(pb.addr, pb.key)?;
+    legacy.put(&Request::Pair)?;
+    assert!(matches!(legacy.get::<Reply>(4096)?,Reply::Error(e) if e.contains("версия")));
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let std::net::SocketAddr::V4(addr) = listener.local_addr()? else {
+        unreachable!()
+    };
+    let old = Identity::new(addr, 8)?;
+    let endpoint = Peer {
+        addr,
+        key: old.key(),
+    };
+    let server = thread::spawn(move || -> Result<()> {
+        let mut channel = old.handshake(listener.accept()?.0, None)?;
+        assert!(matches!(channel.get::<Request>(4096)?, Request::Pair));
+        channel.put(&Reply::Ok("Full".into()))
+    });
+    assert!(
+        a.call(endpoint, Request::Pair, "")
+            .unwrap_err()
+            .to_string()
+            .contains("версия")
+    );
+    server.join().unwrap()?;
     assert_eq!(decode(&code(&pb.key))?, pb.key);
     assert!(decode("bad").is_err());
     assert!(checked(&format!("{}\\NUL.txt", dir.display())).is_err());
@@ -66,6 +91,7 @@ fn loopback() -> Result<()> {
     assert!(approve(&a, &b, pb, Request::Pair, "", None).is_err());
     approve(&a, &b, pb, Request::Pair, "", Some(Access::Monitor))?;
     assert!(a.call(pb, Request::Processes, "").is_err());
+    assert!(a.call(pb, Request::Programs, "").is_err());
     b.revoke(a.id.key());
     for n in [&b, &c] {
         approve(&a, n, peer(n), Request::Pair, "", Some(Access::Full))?;
@@ -102,6 +128,34 @@ fn loopback() -> Result<()> {
     })?;
     crate::tree::copy(&a, pb, path("A/result"), path("B/output"), false)?;
     assert_eq!(fs::read(path("A/result/sub/test.bin"))?, bytes);
+    let progress = std::sync::Mutex::new(vec![]);
+    thread::scope(|scope| -> Result<()> {
+        let h = scope.spawn(|| {
+            crate::tree::transfer(
+                &a,
+                (Some(pb), path("B/output")),
+                (Some(pc), path("C/relay")),
+                true,
+                |_, _, n, size| progress.lock().unwrap().push((n, size)),
+            )
+        });
+        while !h.is_finished() {
+            if let Some(q) = c.prompts.lock().unwrap().pop_front() {
+                q.answer.send(Some(Access::Full)).unwrap();
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        h.join().unwrap()?;
+        Ok(())
+    })?;
+    assert!(
+        progress
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|&(n, size)| n > 0 && n < size)
+    );
+    assert_eq!(fs::read(path("C/relay/sub/test.bin"))?, bytes);
     let empty = path("B/empty");
     fs::write(&empty, [])?;
     a.call(pb, Request::Read(empty), &path("A/empty"))?;
@@ -115,6 +169,23 @@ fn loopback() -> Result<()> {
         .display()
         .to_string()
         .replace('/', "\\");
+    let console = Request::Console(helper.clone(), vec!["--list".into()]);
+    assert!(approve(&a, &b, pb, console.clone(), "", None).is_err());
+    let Reply::Output(output) = approve(&a, &b, pb, console, "", Some(Access::Full))? else {
+        bail!("console")
+    };
+    assert!(
+        output.contains("Код завершения 0") && output.contains("tests::loopback"),
+        "{output}"
+    );
+    let bad_args = Request::Console(helper.clone(), vec!["--onepc-invalid-flag".into()]);
+    let Reply::Output(error) = approve(&a, &b, pb, bad_args, "", Some(Access::Full))? else {
+        bail!("stderr")
+    };
+    assert!(
+        !error.contains("Код завершения 0") && error.contains("onepc-invalid-flag"),
+        "{error}"
+    );
     *b.tool.lock().unwrap() = Some((helper, vec!["--list".into()]));
     let Reply::Ok(status) = approve(
         &a,
@@ -194,10 +265,13 @@ fn loopback() -> Result<()> {
         let output = ctx.run(Default::default(), |ctx| app.render(ctx));
         assert!(!output.shapes.is_empty());
     }
+    crate::desktop::tests::render_all(&mut app, &ctx)?;
     let report = jobs::batch(a.clone(), vec![pb, pc], Job::Stress, files, true)?;
     println!("{}", report.lines().take(4).collect::<Vec<_>>().join("\n"));
     b.revoke(a.id.key());
     assert!(a.call(pb, Request::Monitor, "").is_err());
+    assert!(a.call(pb, Request::Programs, "").is_err());
+    assert!(a.call(pb, Request::Console(src, vec![]), "").is_err());
     assert!(a.call(pc, Request::Monitor, "").is_ok());
     assert!(fs::read_to_string(path("B/audit.log"))?.contains("Отзыв"));
     Ok(())

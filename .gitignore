@@ -1,3 +1,4 @@
 /target/
 /profiles/
 *.log
+/target-desktop/

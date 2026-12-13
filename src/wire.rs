@@ -149,6 +149,11 @@ pub struct Channel {
 }
 pub const BLOCK: usize = 60 * 1024;
 impl Channel {
+    pub fn read_timeout(&self, seconds: u64) -> Result<()> {
+        self.stream
+            .set_read_timeout(Some(Duration::from_secs(seconds)))?;
+        Ok(())
+    }
     pub fn send(&mut self, bytes: &[u8]) -> Result<()> {
         ensure!(bytes.len() <= BLOCK);
         let mut buf = vec![0; bytes.len() + 16];

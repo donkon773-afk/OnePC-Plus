@@ -1,9 +1,11 @@
 #![windows_subsystem = "windows"]
 mod actions;
 mod dashboard;
+mod desktop;
 mod jobs;
 mod metrics;
 mod node;
+mod programs;
 #[cfg(test)]
 mod tests;
 mod tree;
@@ -34,10 +36,12 @@ enum Event {
     Pair(Peer, String),
     Poll(Peer, Option<Stats>),
     Done(Peer, Reply),
+    Desktop(desktop::Update),
     Batch(String),
 }
 type Message = anyhow::Result<Event>;
 struct App {
+    desk: desktop::Desktop,
     interfaces: Vec<(std::net::Ipv4Addr, u8)>,
     bind: usize,
     port: String,
@@ -73,6 +77,7 @@ impl App {
     fn new() -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
+            desk: Default::default(),
             interfaces: interfaces(),
             bind: 0,
             port: "45321".into(),
@@ -159,6 +164,7 @@ impl App {
                         _ => {}
                     }
                 }
+                Ok(Event::Desktop(v)) => self.desk.apply(v, &mut self.status),
                 Ok(Event::Batch(report)) => self.output = report,
                 _ => {}
             }
@@ -559,6 +565,12 @@ impl App {
         ctx.request_repaint_after(Duration::from_millis(200));
         self.tick();
         let node = self.node.clone();
+        if self.desk.active
+            && let Some(n) = &node
+        {
+            self.desktop(ctx, n);
+            return;
+        }
         egui::TopBottomPanel::top("header").show(ctx, |ui| {
             ui.add_space(7.);
             ui.horizontal_wrapped(|ui| {
@@ -574,6 +586,15 @@ impl App {
                         "Входящих разрешений  {}",
                         n.grants.lock().unwrap().len()
                     ));
+                    if ui
+                        .add_enabled(
+                            !self.busy && self.pending.is_none(),
+                            egui::Button::new("Рабочий стол"),
+                        )
+                        .clicked()
+                    {
+                        self.enter_desktop(ctx);
+                    }
                     if ui.button("Завершить сеанс").clicked() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
