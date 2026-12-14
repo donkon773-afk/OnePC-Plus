@@ -36,7 +36,7 @@ fn checked(ok: i32) -> Result<()> {
     Ok(())
 }
 // DPAPI in current-user scope, including the permission records.
-fn protect(mut bytes: Vec<u8>, save: bool) -> Result<Vec<u8>> {
+pub(crate) fn protect(mut bytes: Vec<u8>, save: bool) -> Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: bytes.len().try_into()?,
         pbData: bytes.as_mut_ptr(),
@@ -70,7 +70,7 @@ fn protect(mut bytes: Vec<u8>, save: bool) -> Result<Vec<u8>> {
     }
 }
 
-fn private_acl(path: &Path) -> Result<()> {
+pub(crate) fn private_acl(path: &Path) -> Result<()> {
     let file: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
     // TOKEN_USER and its SID fit in this aligned buffer. -4 is GetCurrentProcessToken().
     let mut buffer = [0usize; 128];

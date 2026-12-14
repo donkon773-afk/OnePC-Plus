@@ -36,6 +36,8 @@ pub struct Prompt {
     pub since: Instant,
 }
 pub struct Node {
+    pub updates: crate::update::Updates,
+    pub selected_ip: Option<std::net::Ipv4Addr>,
     pub id: Identity,
     recent: Mutex<HashMap<Key, Instant>>,
     pub name: String,
@@ -119,6 +121,8 @@ impl Node {
             .append(true)
             .open(profile.join("audit.log"))?;
         let node = Arc::new(Self {
+            updates: crate::update::Updates::new(profile, &settings)?,
+            selected_ip: selected,
             recent: Mutex::default(),
             id: Identity::load(addr, nets, &settings),
             settings: Mutex::new(settings),
@@ -240,6 +244,7 @@ impl Node {
         list.push(device.clone());
         update.save(&self.profile)?;
         *s = update;
+        self.updates.trust(key, epoch);
         if incoming {
             self.grants
                 .lock()
@@ -248,7 +253,7 @@ impl Node {
         }
         Ok(())
     }
-    fn epoch(&self, key: Key) -> usize {
+    pub(crate) fn epoch(&self, key: Key) -> usize {
         self.epochs
             .lock()
             .unwrap()
@@ -259,6 +264,7 @@ impl Node {
     pub fn forget(&self, key: Key) -> Result<()> {
         let mut s = self.settings.lock().unwrap();
         self.grants.lock().unwrap().remove(&key);
+        self.updates.forget(key);
         *self.epochs.lock().unwrap().entry(key).or_default() += 1;
         // Revoke immediately. On I/O failure keep a visible row for retry.
         let mut update = s.clone();

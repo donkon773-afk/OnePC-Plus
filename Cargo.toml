@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+ring = "0.17.14"
+semver = "1"
 miniz_oxide = "0.8"
 tempfile = "3"
 socket2 = "0.6"

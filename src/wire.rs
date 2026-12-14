@@ -129,13 +129,29 @@ impl Identity {
         socket.connect_timeout(&addr.into(), Duration::from_secs(3))?;
         Ok(socket.into())
     }
-    pub fn handshake(&self, mut stream: TcpStream, target: Option<Key>) -> Result<Channel> {
+    pub fn handshake(&self, stream: TcpStream, target: Option<Key>) -> Result<Channel> {
+        self.session(stream, target, builder(false))
+    }
+    pub fn update_channel(&self, stream: TcpStream, target: Option<Key>) -> Result<Channel> {
+        self.session(
+            stream,
+            target,
+            Builder::new("Noise_IK_25519_ChaChaPoly_SHA256".parse()?)
+                .prologue(b"OnePC Plus/update/1"),
+        )
+    }
+    fn session(
+        &self,
+        mut stream: TcpStream,
+        target: Option<Key>,
+        protocol: Builder<'static>,
+    ) -> Result<Channel> {
         stream.set_nonblocking(false)?;
         stream.set_nodelay(true)?;
         stream.set_read_timeout(Some(Duration::from_secs(5)))?;
         stream.set_write_timeout(Some(Duration::from_secs(10)))?;
         let mut buf = [0; 256];
-        let b = builder(false).local_private_key(&self.pair.private);
+        let b = protocol.local_private_key(&self.pair.private);
         let mut h = if let Some(ref key) = target {
             b.remote_public_key(key).build_initiator()?
         } else {

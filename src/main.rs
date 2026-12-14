@@ -13,10 +13,13 @@ mod pool;
 #[cfg(test)]
 mod profile_tests;
 mod programs;
+mod release;
+mod restart;
 mod store;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod update;
 mod view;
 mod wgc;
 mod wire;
@@ -52,6 +55,7 @@ enum Event {
 }
 type Message = anyhow::Result<Event>;
 struct App {
+    first_frame: bool,
     desk: desktop::Desktop,
     interfaces: Vec<(std::net::Ipv4Addr, u8)>,
     bind: usize,
@@ -89,6 +93,7 @@ impl App {
     fn new() -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
+            first_frame: true,
             desk: Default::default(),
             interfaces: interfaces(),
             bind: 0,
@@ -474,6 +479,29 @@ impl App {
         }
         self.tick();
         let node = self.node.clone();
+        if self.first_frame {
+            self.first_frame = false;
+            if let Some(n) = &node {
+                if let Err(e) = restart::ready(n) {
+                    self.status = e.to_string();
+                }
+            } else if std::env::var_os("ONEPC_RESTART_TOKEN").is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+        }
+        if let Some(n) = &node {
+            n.poll_updates();
+            if !self.busy
+                && !self.desk.active
+                && n.prompts.lock().unwrap().is_empty()
+                && let Some(pkg) = n.take_update()
+            {
+                restart::schedule(n, pkg);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+        }
         if self.desk.active
             && let Some(n) = &node
         {
@@ -645,6 +673,7 @@ impl App {
     }
 }
 fn main() -> eframe::Result {
+    release::cli();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1080., 740.])
@@ -658,8 +687,10 @@ fn main() -> eframe::Result {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
             cc.egui_ctx.set_zoom_factor(1.1);
             let mut app = App::new();
+            restart::restore(&mut app)?;
             app.launch();
             Ok(Box::new(app))
         }),
-    )
+    )?;
+    restart::finish().map_err(|e| eframe::Error::AppCreation(e.into()))
 }

@@ -131,7 +131,29 @@ impl App {
                 .map(|(ip, _)| format!("{ip}:{}", n.id.addr.port()))
                 .collect::<Vec<_>>()
                 .join(", ");
-        ui.label(format!("Этот ПК · {} · {ips}", n.name));
+        ui.label(format!(
+            "Этот ПК · {} · {} · {ips}",
+            n.name,
+            release::VERSION
+        ));
+        ui.horizontal_wrapped(|ui| {
+            let mut auto = n.updates.auto.load(std::sync::atomic::Ordering::Relaxed);
+            if ui.checkbox(&mut auto, "Обновлять автоматически").changed()
+                && let Err(e) = n.set_auto(auto)
+            {
+                self.status = e.to_string()
+            }
+            if ui.button("Обновить сейчас").clicked() {
+                n.updates.request()
+            }
+            ui.label(n.updates.status.lock().unwrap().as_str());
+        });
+        if release::PUBLIC.is_empty() {
+            ui.colored_label(
+                Color32::YELLOW,
+                "Нет ключа выпуска. Для обновлений соберите программу с release.pub.",
+            );
+        }
         if n.id.addr.ip().is_loopback() {
             ui.colored_label(Color32::YELLOW,"Доступен только этот ПК. Проверьте подключение к локальной сети и перезапустите узел.");
         }
@@ -140,10 +162,10 @@ impl App {
             ui.colored_label(Color32::YELLOW, warning);
         }
         let (incoming, outgoing) = n.known();
-        let mut rows: Vec<_> = n
-            .devices()
-            .into_iter()
-            .map(|d| (d.peer, d.name, true))
+        let devices = n.devices();
+        let mut rows: Vec<_> = devices
+            .iter()
+            .map(|d| (d.peer, d.name.clone(), true))
             .collect();
         if let Some(p) = self.waiting
             && !rows.iter().any(|r| r.0.key == p.key)
@@ -180,6 +202,16 @@ impl App {
             ui.push_id(p.key, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(&name);
+                    let version = devices
+                        .iter()
+                        .find(|d| d.peer == p)
+                        .and_then(|d| d.version.clone())
+                        .or_else(|| n.updates.version(p.key));
+                    ui.label(version.as_deref().unwrap_or(if seen {
+                        "Обновите вручную"
+                    } else {
+                        "Версия неизвестна"
+                    }));
                     ui.monospace(p.addr.to_string());
                     ui.label(status);
                     if changed {

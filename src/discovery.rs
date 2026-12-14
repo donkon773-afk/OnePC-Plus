@@ -15,6 +15,7 @@ const FIND: &[u8] = b"OnePC Plus/find/4";
 const GROUP: Ipv4Addr = Ipv4Addr::new(239, 255, 45, 31);
 #[derive(Clone)]
 pub struct Seen {
+    pub version: Option<String>,
     pub peer: Peer,
     pub name: String,
     pub last: Instant,
@@ -29,7 +30,13 @@ pub fn valid(name: &str) -> bool {
 }
 impl Node {
     fn record(&self, addr: Addr, private: &[u8], data: &[u8]) -> Result<()> {
-        let (key, name) = announcement_info(private, data).context(VERSION_ERROR)?;
+        let (key, payload) = announcement_info(private, data).context(VERSION_ERROR)?;
+        let (name, version) = if let Some((name, v)) = payload.split_once('|') {
+            crate::release::number(v)?;
+            (name.to_owned(), Some(v.to_owned()))
+        } else {
+            (payload, None)
+        };
         ensure!(
             valid(&name) && self.id.allows(*addr.ip()) && key != self.id.key(),
             "Недопустимое устройство или собственный адрес"
@@ -40,6 +47,7 @@ impl Node {
         });
         if list.len() < 128 {
             list.push(Seen {
+                version,
                 peer: Peer { addr, key },
                 name,
                 last: Instant::now(),
@@ -61,10 +69,14 @@ impl Node {
         if s.peek(&mut b)? == 1 && b == [255] {
             let mut tag = [0; 4];
             s.read_exact(&mut tag)?;
+            if tag == *crate::update::TAG {
+                let mut c = self.id.update_channel(s, None)?;
+                return self.serve_update(&mut c, a);
+            }
             ensure!(tag == *b"\xffOP4");
             let mut recipient = [0; 32];
             s.read_exact(&mut recipient)?;
-            s.write_all(&self.id.announce(&recipient, &self.name)?)?;
+            s.write_all(&self.id.announce(&recipient, &self.advertisement())?)?;
             return Ok(());
         }
         let mut c = self.id.handshake(s, None)?;
@@ -146,7 +158,7 @@ impl Node {
                 {
                     let data = &buf[..len];
                     let reply = if let Some(recipient) = data.strip_prefix(FIND) {
-                        n.id.announce(recipient, &n.name)
+                        n.id.announce(recipient, &n.advertisement())
                     } else {
                         n.id.answer(data)
                     };
