@@ -188,7 +188,7 @@ impl Window {
 }
 // A separate native thread owns both the always-on-top stop button and hotkey.
 // It remains responsive while the network or PrintWindow is blocked.
-struct Banner(Arc<AtomicBool>);
+pub(crate) struct Banner(pub Arc<AtomicBool>);
 impl Drop for Banner {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release)
@@ -196,24 +196,41 @@ impl Drop for Banner {
 }
 impl Banner {
     fn start() -> Result<Self> {
+        Self::show(false)
+    }
+    pub(crate) fn show(mode: bool) -> Result<Self> {
+        #[cfg(test)]
+        if mode {
+            return Ok(Self(Arc::new(AtomicBool::new(true))));
+        }
         let active = Arc::new(AtomicBool::new(true));
         let flag = active.clone();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || unsafe {
             let _guard = Banner(flag.clone());
-            if RegisterHotKey(null_mut(), 1, MOD_CONTROL | MOD_ALT, 0x79) == 0 {
+            if RegisterHotKey(
+                null_mut(),
+                1,
+                MOD_CONTROL | MOD_ALT,
+                if mode { 0x78 } else { 0x79 },
+            ) == 0
+            {
                 return;
             }
-            let title: Vec<u16> = "OnePC Plus · Идёт управление · Отключить (Ctrl+Alt+F10)\0"
-                .encode_utf16()
-                .collect();
+            let title: Vec<u16> = if mode {
+                "Единый компьютер включён · Выключить режим (Ctrl+Alt+F9)\0"
+            } else {
+                "OnePC Plus · Идёт управление · Отключить (Ctrl+Alt+F10)\0"
+            }
+            .encode_utf16()
+            .collect();
             let h = CreateWindowExW(
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 windows_sys::w!("BUTTON"),
                 title.as_ptr(),
                 WS_POPUP | WS_VISIBLE,
                 12,
-                12,
+                if mode { 66 } else { 12 },
                 540,
                 48,
                 null_mut(),
@@ -222,7 +239,24 @@ impl Banner {
                 null_mut(),
             );
             if !h.is_null() {
-                let _ = tx.send(());
+                use windows_sys::Win32::UI::Shell::*;
+                let mut tray = NOTIFYICONDATAW {
+                    cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                    hWnd: h,
+                    uID: 2,
+                    uFlags: NIF_ICON | NIF_TIP,
+                    hIcon: LoadIconW(null_mut(), IDI_APPLICATION),
+                    ..Default::default()
+                };
+                tray.szTip[..title.len()].copy_from_slice(&title);
+                if mode && Shell_NotifyIconW(NIM_ADD, &tray) == 0 {
+                    DestroyWindow(h);
+                    UnregisterHotKey(null_mut(), 1);
+                    return;
+                }
+                if tx.send(()).is_err() || !unlocked() {
+                    flag.store(false, Ordering::Release);
+                }
                 while flag.load(Ordering::Acquire) && IsWindowVisible(h) != 0 && unlocked() {
                     let mut msg = MSG::default();
                     while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -234,12 +268,16 @@ impl Banner {
                     }
                     thread::sleep(Duration::from_millis(15));
                 }
+                flag.store(false, Ordering::Release);
+                if mode {
+                    Shell_NotifyIconW(NIM_DELETE, &tray);
+                }
                 DestroyWindow(h);
             }
             UnregisterHotKey(null_mut(), 1);
         });
         rx.recv_timeout(Duration::from_secs(2))
-            .context("Недоступна плашка или Ctrl+Alt+F10")?;
+            .context("Недоступна плашка, значок или сочетание Ctrl+Alt+F9/F10")?;
         Ok(Self(active))
     }
 }

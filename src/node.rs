@@ -42,7 +42,8 @@ pub struct Node {
     recent: Mutex<HashMap<Key, Instant>>,
     pub name: String,
     pub seen: Mutex<Vec<crate::discovery::Seen>>,
-    settings: Mutex<Settings>,
+    pub(crate) settings: Mutex<Settings>,
+    pub mode: crate::unified::Mode,
     _lock: File,
     pub network: Mutex<String>,
     pub stats: Mutex<Stats>,
@@ -126,6 +127,7 @@ impl Node {
             recent: Mutex::default(),
             id: Identity::load(addr, nets, &settings),
             settings: Mutex::new(settings),
+            mode: Default::default(),
             _lock: lock,
             seen: Mutex::default(),
             network: Mutex::new(warning),
@@ -192,6 +194,7 @@ impl Node {
     pub fn shutdown(&self) {
         // Serialize against persistence. A late approval must not restore access.
         let _settings = self.settings.lock().unwrap();
+        self.mode.stop(None);
         self.stopped.store(true, Ordering::Release);
         self.grants.lock().unwrap().clear();
         self.prompts.lock().unwrap().clear();
@@ -263,11 +266,13 @@ impl Node {
     }
     pub fn forget(&self, key: Key) -> Result<()> {
         let mut s = self.settings.lock().unwrap();
+        self.mode.stop(Some(key));
         self.grants.lock().unwrap().remove(&key);
         self.updates.forget(key);
         *self.epochs.lock().unwrap().entry(key).or_default() += 1;
         // Revoke immediately. On I/O failure keep a visible row for retry.
         let mut update = s.clone();
+        update.owners.retain(|o| o.peer != key);
         update.incoming.retain(|d| d.peer.key != key);
         update.outgoing.retain(|d| d.peer.key != key);
         self.prompts.lock().unwrap().retain(|q| q.key != key);
@@ -315,7 +320,7 @@ impl Node {
             _ => format!("{r:?}"),
         }
     }
-    fn ask(&self, key: Key, source: String, r: &Request) -> Result<Access> {
+    pub(crate) fn ask(&self, key: Key, source: String, r: &Request) -> Result<Access> {
         let (answer, rx) = mpsc::channel();
         // Never hold the prompt queue while reading settings (forget takes both).
         let request = match r {
@@ -343,6 +348,7 @@ impl Node {
                     "мягкое управление"
                 }
             ),
+            Request::Unified => "Первое включение единого компьютера. Разрешить этому ПК задать пароль пары? С этим паролем будут доступны обмен текстом, передача новых файлов в Inbox, создание папок и список окон без отдельных запросов.".into(),
             Request::Windows => "Показать список заголовков доступных окон (без управления)".into(),
             Request::Batch(plan) => format!(
                 "Разрешить обработку очереди до отключения? Только доверенные данные и программы.\n{plan:?}"
@@ -377,6 +383,7 @@ impl Node {
             return c.put(&Reply::Error(VERSION_ERROR.into()));
         }
         let label = format!("{} {}", addr.ip(), code(&key));
+        let unified = matches!(r, Request::Unified);
         let polling = matches!(r, Request::Monitor);
         if !polling {
             self.audit(&format!("{label} {}", Self::describe(&r)))?;
@@ -420,6 +427,9 @@ impl Node {
                 self.recent.lock().unwrap().insert(key, Instant::now());
                 return Ok(Reply::Stats(self.stats.lock().unwrap().clone()));
             }
+            if matches!(r, Request::Unified) {
+                return self.receive_mode(c, addr);
+            }
             let generation = || {
                 self.epochs
                     .lock()
@@ -429,7 +439,11 @@ impl Node {
                     .unwrap_or_default()
             };
             let epoch = generation();
+            let session = self.mode.permit(key, &r);
             let check = || {
+                if let Some(ref flag) = session {
+                    ensure!(flag.load(Ordering::Acquire), "Единый компьютер выключен");
+                }
                 ensure!(!self.stopped(), "Узел остановлен");
                 ensure!(epoch == generation(), "Разрешения изменены");
                 let level = access();
@@ -445,6 +459,11 @@ impl Node {
             };
             check()?;
             match &r {
+                Request::Inbox(name, size) => {
+                    ensure!(session.is_some(), "Сначала включите единый компьютер");
+                    let path = self.inbox_path(name, *size)?;
+                    return execute(c, Request::Write(path, *size), check);
+                }
                 Request::VideoTools => {
                     crate::pool::tools()?;
                     return Ok(Reply::Ready);
@@ -457,7 +476,9 @@ impl Node {
                         );
                         w.verify()?;
                     }
-                    self.ask(key, addr.to_string(), &r)?;
+                    if session.is_none() {
+                        self.ask(key, addr.to_string(), &r)?;
+                    }
                     check()?;
                     return match r {
                         Request::Windows => Ok(Reply::Windows(crate::capture::list())),
@@ -524,15 +545,17 @@ impl Node {
                     thread::sleep(Duration::from_millis(40));
                 }
             }
-            if matches!(
-                r,
-                Request::MakeDir(_)
-                    | Request::Delete(_)
-                    | Request::Console(..)
-                    | Request::Run(..)
-                    | Request::Stop(_)
-                    | Request::Write(..)
-            ) {
+            if session.is_none()
+                && matches!(
+                    r,
+                    Request::MakeDir(_)
+                        | Request::Delete(_)
+                        | Request::Console(..)
+                        | Request::Run(..)
+                        | Request::Stop(_)
+                        | Request::Write(..)
+                )
+            {
                 self.ask(key, addr.to_string(), &r)?;
             }
             execute(c, r, check)
@@ -545,6 +568,9 @@ impl Node {
                 _ => "OK".into(),
             };
             self.audit(&format!("{label} {status}"))?;
+        }
+        if unified && matches!(reply, Reply::Ready) {
+            return Ok(());
         }
         c.put(&reply)
     }
@@ -591,7 +617,10 @@ impl Node {
                 save(&mut c, local, size, || Ok(()), progress)?;
                 get(&mut c)
             }
-            (Request::Write(_, size) | Request::Compute(_, size), Reply::Ready) => {
+            (
+                Request::Write(_, size) | Request::Inbox(_, size) | Request::Compute(_, size),
+                Reply::Ready,
+            ) => {
                 let mut f = File::open(checked(local)?)?;
                 send_file(&mut c, &mut f, size, || Ok(()), progress)?;
                 get(&mut c)

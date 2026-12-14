@@ -153,7 +153,7 @@ impl<I: Injector> Held<I> {
                     && (matches!(k, 91 | 92)
                         || k == 9 && alt
                         || k == 27 && (ctrl || alt)
-                        || matches!(k, 121 | 46) && ctrl && alt)
+                        || matches!(k, 120 | 121 | 46) && ctrl && alt)
                 {
                     return Ok(());
                 }
@@ -498,6 +498,7 @@ fn safety() -> Result<()> {
         &[18, 27],
         &[17, 27],
         &[17, 16, 27],
+        &[17, 18, 120],
         &[17, 18, 121],
     ] {
         let mut h = Held::new(Mock::default());

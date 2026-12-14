@@ -18,6 +18,8 @@ use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 pub enum Request {
     Pair,
     PlusPair,
+    Unified,
+    Inbox(String, u64),
     #[serde(rename = "EasyPair5")]
     EasyPair(String, u16),
     Windows,

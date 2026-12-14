@@ -25,6 +25,8 @@ pub struct Device {
 pub struct Settings {
     pub private: Key,
     pub public: Key,
+    #[serde(default)]
+    pub owners: Vec<crate::unified::Owner>,
     pub incoming: Vec<Device>,
     pub outgoing: Vec<Device>,
 }
@@ -122,6 +124,7 @@ impl Settings {
         let data = Self {
             private: pair.private.as_slice().try_into()?,
             public: pair.public.as_slice().try_into()?,
+            owners: vec![],
             incoming: vec![],
             outgoing: vec![],
         };

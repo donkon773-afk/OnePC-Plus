@@ -15,10 +15,13 @@ mod profile_tests;
 mod programs;
 mod release;
 mod restart;
+#[cfg(test)]
+mod service_model;
 mod store;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod unified;
 mod update;
 mod view;
 mod wgc;
@@ -55,6 +58,7 @@ enum Event {
 }
 type Message = anyhow::Result<Event>;
 struct App {
+    mode_ui: unified::Panel,
     first_frame: bool,
     desk: desktop::Desktop,
     interfaces: Vec<(std::net::Ipv4Addr, u8)>,
@@ -93,6 +97,7 @@ impl App {
     fn new() -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
+            mode_ui: Default::default(),
             first_frame: true,
             desk: Default::default(),
             interfaces: interfaces(),
@@ -257,6 +262,22 @@ impl App {
             if ui.button("Отправить").clicked() {
                 match checked(&self.local_path).and_then(|p| Ok(p.metadata()?.len())) {
                     Ok(n) => self.request(p, Request::Write(self.remote_path.clone(), n)),
+                    Err(e) => self.status = e.to_string(),
+                }
+            }
+            if self
+                .node
+                .as_ref()
+                .is_some_and(|n| n.mode.permit(p.key, &Request::Windows).is_some())
+                && ui.button("Отправить в Inbox").clicked()
+            {
+                let file = checked(&self.local_path).and_then(|path| {
+                    anyhow::ensure!(path.is_file(), "Укажите локальный файл");
+                    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                    Ok(Request::Inbox(name, path.metadata()?.len()))
+                });
+                match file {
+                    Ok(r) => self.request(p, r),
                     Err(e) => self.status = e.to_string(),
                 }
             }
@@ -493,6 +514,7 @@ impl App {
         if let Some(n) = &node {
             n.poll_updates();
             if !self.busy
+                && !n.mode.busy()
                 && !self.desk.active
                 && n.prompts.lock().unwrap().is_empty()
                 && let Some(pkg) = n.take_update()

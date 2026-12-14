@@ -28,6 +28,7 @@ fn network_status(n: &Arc<Node>) {
 
 impl App {
     pub(super) fn launch(&mut self) {
+        self.mode_ui = Default::default();
         self.restart = None;
         let result = (|| -> Result<_> {
             ensure!(
@@ -223,6 +224,13 @@ impl App {
                 }
                 if let Some(d) = outgoing.iter().find(|d| d.peer.key == p.key) {
                     ui.label(format!("Доступ к удалённому ПК · {}", level(d.access)));
+                }
+                if n.mutual(p.key) {
+                    self.mode_panel(ui, n, p);
+                } else if grant.is_some() || outgoing.iter().any(|d| d.peer.key == p.key) {
+                    ui.small(
+                        "Для единого компьютера подключитесь в обе стороны с полным доступом.",
+                    );
                 }
                 ui.horizontal_wrapped(|ui| {
                     if !online
