@@ -18,9 +18,10 @@ use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
 pub enum Request {
     Pair,
     PlusPair,
+    #[serde(rename = "EasyPair5")]
     EasyPair(String, u16),
     Windows,
-    Control(crate::capture::Window),
+    Control(crate::capture::Window, crate::capture::Options),
     VideoTools,
     Batch(crate::pool::Plan),
     Monitor,
@@ -53,6 +54,7 @@ pub enum Reply {
     Programs(Vec<(String, String)>),
     Output(String),
     Windows(Vec<crate::capture::Window>),
+    Alive,
     Ready,
     Error(String),
 }

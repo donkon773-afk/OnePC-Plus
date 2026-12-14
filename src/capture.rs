@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod bench;
 use super::*;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -19,15 +21,51 @@ pub struct Window {
     pub pid: u32,
     pub title: String,
 }
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
-pub enum Input {
-    Text(String),
-    Key(u8),
-    Click(u16, u16, bool),
-    Move(u16, u16),
+mod input;
+pub use input::{Button, Input};
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct Options {
+    pub game: bool,
+    pub fps: u32,
+    pub mbps: u32,
+    pub hardware: bool,
+    pub full: bool,
+    pub print: bool,
 }
-#[derive(Serialize, Deserialize)]
-pub struct Frame(pub usize, pub usize, pub usize, pub bool);
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            fps: 60,
+            game: false,
+            mbps: 20,
+            hardware: false,
+            full: false,
+            print: false,
+        }
+    }
+}
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct Frame {
+    pub number: u64,
+    pub w: usize,
+    pub h: usize,
+    pub len: usize,
+    pub nvenc: bool,
+    pub wgc: bool,
+    pub start: u64,
+    pub capture: u64,
+    pub encode: u64,
+    pub sent: u64,
+    pub dropped: u64,
+    pub echo: u64,
+    pub focus: bool,
+}
+pub fn micros() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_micros() as u64
+}
 pub const MAX: usize = 4096 * 2160 * 4;
 fn unlocked() -> bool {
     unsafe {
@@ -93,7 +131,7 @@ impl Window {
         );
         Ok(())
     }
-    fn target(&self) -> Result<HWND> {
+    pub(crate) fn target(&self) -> Result<HWND> {
         let h = self.handle as HWND;
         ensure!(
             unlocked() && identify(h).is_some_and(|w| w.pid == self.pid),
@@ -101,7 +139,7 @@ impl Window {
         );
         Ok(h)
     }
-    fn dimensions(&self) -> Result<(usize, usize)> {
+    pub(crate) fn dimensions(&self) -> Result<(usize, usize)> {
         let mut r = RECT::default();
         ensure!(
             unsafe { GetClientRect(self.target()?, &mut r) } != 0
@@ -111,7 +149,7 @@ impl Window {
         );
         Ok((r.right as usize, r.bottom as usize))
     }
-    fn image(&self) -> Result<(usize, usize, Vec<u8>)> {
+    fn image(&self, flags: u32) -> Result<(usize, usize, Vec<u8>)> {
         let (w, h) = self.dimensions()?;
         let window = self.target()?;
         unsafe {
@@ -130,7 +168,10 @@ impl Window {
                 bail!("DIB")
             }
             let old = SelectObject(dc, bm);
-            let ok = !old.is_null() && PrintWindow(window, dc, 1) != 0;
+            // PW_RENDERFULLCONTENT (0x2) is undocumented. Fall back to PW_CLIENTONLY.
+            let ok = !old.is_null()
+                && (PrintWindow(window, dc, flags) != 0
+                    || (flags == 3 && PrintWindow(window, dc, 1) != 0));
             GdiFlush();
             let pixels = if ok {
                 std::slice::from_raw_parts(bits.cast::<u8>(), w * h * 4).to_vec()
@@ -143,77 +184,6 @@ impl Window {
             ensure!(ok, "PrintWindow");
             Ok((w, h, pixels))
         }
-    }
-    fn input(&self, input: Input) -> Result<()> {
-        let root = self.target()?;
-        unsafe {
-            let tid = GetWindowThreadProcessId(root, null_mut());
-            let mut gui = GUITHREADINFO {
-                cbSize: size_of::<GUITHREADINFO>() as u32,
-                ..Default::default()
-            };
-            let mut target =
-                if GetGUIThreadInfo(tid, &mut gui) != 0 && IsChild(root, gui.hwndFocus) != 0 {
-                    gui.hwndFocus
-                } else {
-                    root
-                };
-            let send = |h: HWND, msg, wp, lp| -> Result<()> {
-                let mut pid = 0;
-                ensure!(
-                    GetWindowThreadProcessId(h, &mut pid) != 0
-                        && pid == self.pid
-                        && (h == root || IsChild(root, h) != 0)
-                );
-                ensure!(PostMessageW(h, msg, wp, lp) != 0, "Ввод отклонён Windows");
-                Ok(())
-            };
-            match input {
-                Input::Text(s) => {
-                    ensure!(s.len() <= 1024);
-                    for ch in s.encode_utf16() {
-                        send(target, WM_CHAR, ch as usize, 1)?
-                    }
-                }
-                Input::Key(k) => {
-                    ensure!(matches!(k, 8 | 9 | 13 | 35..=40 | 46));
-                    send(target, WM_KEYDOWN, k as usize, 1)?;
-                    send(target, WM_KEYUP, k as usize, 0xc0000001u32 as i32 as isize)?;
-                }
-                Input::Move(x, y) | Input::Click(x, y, _) => {
-                    let (w, h) = self.dimensions()?;
-                    let mut pt = POINT {
-                        x: (x as usize * (w - 1) / 65535) as i32,
-                        y: (y as usize * (h - 1) / 65535) as i32,
-                    };
-                    target = root;
-                    for _ in 0..16 {
-                        let child = ChildWindowFromPointEx(
-                            target,
-                            pt,
-                            CWP_SKIPINVISIBLE | CWP_SKIPDISABLED | CWP_SKIPTRANSPARENT,
-                        );
-                        if child.is_null() || child == target {
-                            break;
-                        }
-                        MapWindowPoints(target, child, &mut pt, 1);
-                        target = child
-                    }
-                    let pos = (pt.y as isize) << 16 | (pt.x as u16 as isize);
-                    send(target, WM_MOUSEMOVE, 0, pos)?;
-                    if let Input::Click(_, _, right) = input {
-                        let (down, up, key) = if right {
-                            (WM_RBUTTONDOWN, WM_RBUTTONUP, 2)
-                        } else {
-                            (WM_LBUTTONDOWN, WM_LBUTTONUP, 1)
-                        };
-                        send(target, down, key, pos)?;
-                        send(target, up, 0, pos)?;
-                    }
-                }
-            }
-        }
-        Ok(())
     }
 }
 // A separate native thread owns both the always-on-top stop button and hotkey.
@@ -273,71 +243,210 @@ impl Banner {
         Ok(Self(active))
     }
 }
-pub fn serve(c: &mut Channel, w: Window, check: impl Fn() -> Result<()>) -> Result<Reply> {
-    w.verify()?;
-    let banner = Banner::start()?;
-    let allowed = || -> Result<()> {
-        check()?;
-        ensure!(banner.0.load(Ordering::Acquire), "Управление отключено");
-        Ok(())
+type Raw = (Frame, Vec<u8>);
+#[derive(Default)]
+struct Slot {
+    latest: std::sync::Mutex<Option<Result<Raw>>>,
+    dropped: std::sync::atomic::AtomicU64,
+}
+fn produce(w: Window, o: Options, slot: &Slot, active: &AtomicBool) -> Result<()> {
+    let mut source = if o.print {
+        None
+    } else {
+        wgc::Source::new(&w).ok()
     };
-    c.read_timeout(3)?;
-    c.put(&Reply::Ready)?;
-    let mut failed = false;
-    loop {
-        let Some((hardware, events)) = c.get::<Option<(bool, Vec<Input>)>>(8192)? else {
-            break;
-        };
-        ensure!(events.len() <= 64);
-        for ev in events {
-            allowed()?;
-            w.input(ev)?
-        }
-        allowed()?;
-        let (tx, rx) = mpsc::sync_channel(1);
-        let current = w.clone();
-        thread::spawn(move || {
-            let _ = tx.send(current.image());
-        });
-        let (width, height, raw) = rx
-            .recv_timeout(Duration::from_secs(2))
-            .context("Окно не отвечает")??;
-        allowed()?;
-        w.target()?;
-        let encoded = if hardware && !failed && width % 2 == 0 && height % 2 == 0 {
-            match codec::convert(raw.clone(), width, height, true) {
-                Ok(data) => Some(data),
-                Err(_) => {
-                    failed = true;
-                    None
+    let interval = Duration::from_secs_f64(1. / o.fps as f64);
+    let mut next = Instant::now();
+    let mut last = next;
+    let mut black = 0;
+    let mut number = 0;
+    while active.load(Ordering::Acquire) {
+        let dims = w.dimensions()?;
+        let t = Instant::now();
+        let start = micros();
+        let (width, height, pixels) = if let Some(src) = &mut source {
+            match src.next(&w) {
+                Ok(Some(data)) if data.len() == dims.0 * dims.1 * 4 => (dims.0, dims.1, data),
+                Ok(_) if last.elapsed() < Duration::from_secs(1) => {
+                    thread::sleep(Duration::from_millis(1));
+                    continue;
+                }
+                _ => {
+                    source = None;
+                    continue;
                 }
             }
         } else {
-            None
+            w.image(3)?
         };
-        let nvenc = encoded.is_some();
-        let data = encoded.unwrap_or_else(|| miniz_oxide::deflate::compress_to_vec(&raw, 1));
-        allowed()?;
-        w.target()?;
-        c.put(&Frame(width, height, data.len(), nvenc))?;
-        for bytes in data.chunks(BLOCK) {
-            allowed()?;
-            c.send(bytes)?
+        last = Instant::now();
+        let capture = t.elapsed().as_micros() as u64;
+        if pixels.as_chunks::<4>().0.iter().all(|p| p[..3] == [0; 3]) {
+            black += 1
+        } else {
+            black = 0
+        }
+        ensure!(
+            black < 30,
+            "Окно не отдаёт изображение: возможно, защищённое содержимое"
+        );
+        number += 1;
+        let f = Frame {
+            number,
+            w: width,
+            h: height,
+            wgc: source.is_some(),
+            start,
+            capture,
+            ..Default::default()
+        };
+        if slot
+            .latest
+            .lock()
+            .unwrap()
+            .replace(Ok((f, pixels)))
+            .is_some()
+        {
+            slot.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+        next = (next + interval).max(Instant::now());
+        thread::sleep(next.saturating_duration_since(Instant::now()));
+    }
+    Ok(())
+}
+pub fn serve(
+    c: &mut Channel,
+    w: Window,
+    o: Options,
+    check: impl Fn() -> Result<()> + Sync,
+) -> Result<Reply> {
+    w.verify()?;
+    ensure!(!o.game || o.full);
+    ensure!(matches!(o.fps, 30 | 60 | 120 | 144) && (1..=120).contains(&o.mbps));
+    if o.full {
+        input::verify(&w)?;
+    }
+    let banner = Banner::start()?;
+    if o.full {
+        unsafe {
+            SetForegroundWindow(w.target()?);
         }
     }
-    Ok(Reply::Ok("Управление завершено".into()))
+    let active = banner.0.clone();
+    let slot = Arc::new(Slot::default());
+    let echo = std::sync::atomic::AtomicU64::new(0);
+    c.read_timeout(2)?;
+    let mut reader = c.opposite()?;
+    c.put(&Reply::Ready)?;
+    let (tx, rx) = mpsc::sync_channel(8);
+    thread::spawn(move || {
+        while let Ok((stamp, events)) = reader.get::<(u64, Vec<Input>)>(8192) {
+            if events.len() > 64 || tx.try_send((stamp, events)).is_err() {
+                break;
+            }
+        }
+    });
+    let allowed = || -> Result<()> {
+        check()?;
+        ensure!(active.load(Ordering::Acquire), "Управление отключено");
+        Ok(())
+    };
+    let outcome = thread::scope(|scope| {
+        scope.spawn(|| {
+            let _guard = Banner(active.clone());
+            let _ = input::listen(&w, o, rx, &echo, allowed);
+        });
+        let _end = Banner(active.clone());
+        let window = w.clone();
+        let buffer = slot.clone();
+        let running = active.clone();
+        thread::spawn(move || {
+            if let Err(e) = produce(window, o, &buffer, &running) {
+                *buffer.latest.lock().unwrap() = Some(Err(e));
+            }
+        });
+        let mut pipe: Option<codec::Pipe> = None;
+        let mut hardware = o.hardware;
+        let mut last = Instant::now();
+        loop {
+            allowed()?;
+            ensure!(last.elapsed() < Duration::from_secs(4), "Окно не отвечает");
+            let mut packet = None;
+            if let Some(p) = &mut pipe {
+                match p.pop(!p.ready()) {
+                    Ok(Some((mut f, data, us))) => {
+                        f.encode = us;
+                        f.nvenc = true;
+                        packet = Some((f, data))
+                    }
+                    Ok(None) if !p.ready() => continue,
+                    Err(_) => {
+                        pipe = None;
+                        hardware = false
+                    }
+                    _ => (),
+                }
+            }
+            let (mut f, data) = if let Some(pair) = packet {
+                pair
+            } else {
+                let Some(sample) = slot.latest.lock().unwrap().take() else {
+                    thread::sleep(Duration::from_millis(1));
+                    continue;
+                };
+                let (mut f, raw) = sample?;
+                if hardware {
+                    if !pipe.as_ref().is_some_and(|p| p.matches(&f)) {
+                        drop(pipe.take());
+                        pipe = codec::Pipe::new(f.w, f.h, Some(o)).ok();
+                    }
+                    if let Some(p) = &mut pipe {
+                        if p.push(f, raw, true).is_err() {
+                            pipe = None;
+                            hardware = false
+                        }
+                        continue;
+                    }
+                    hardware = false;
+                }
+                let t = Instant::now();
+                let bytes = miniz_oxide::deflate::compress_to_vec(&raw, 1);
+                f.encode = t.elapsed().as_micros() as u64;
+                (f, bytes)
+            };
+            allowed()?;
+            w.target()?;
+            f.focus = !o.full || input::focused(&w);
+            f.len = data.len();
+            f.echo = echo.load(Ordering::Acquire);
+            f.dropped = slot.dropped.load(Ordering::Relaxed);
+            f.sent = micros();
+            c.put(&f)?;
+            for bytes in data.chunks(BLOCK) {
+                allowed()?;
+                c.send(bytes)?
+            }
+            last = Instant::now();
+        }
+    });
+    c.stop_read();
+    outcome
 }
-
 #[test]
 fn wire_input() -> Result<()> {
     let events = vec![
-        Input::Click(1, 65535, true),
-        Input::Text("Привіт, ёж".into()),
-        Input::Key(13),
+        Input::MouseAbs { x: 0, y: 65535 },
+        Input::Text("Привіт".into()),
+        Input::Button {
+            btn: Button::L,
+            down: true,
+        },
     ];
-    let data = serde_json::to_vec(&events)?;
-    assert_eq!(serde_json::from_slice::<Vec<Input>>(&data)?, events);
-    assert!(serde_json::from_str::<Input>(r#"{"Click":[70000,1,true]}"#).is_err());
+    assert_eq!(
+        serde_json::from_slice::<Vec<Input>>(&serde_json::to_vec(&events)?)?,
+        events
+    );
+    assert!(serde_json::from_str::<Input>(r#"{"MouseAbs":{"x":70000,"y":0}}"#).is_err());
     Ok(())
 }
 #[test]
@@ -430,7 +539,14 @@ fn native_loopback() -> Result<()> {
         addr: b.id.addr,
         key: b.id.key(),
     };
-    let request = Request::Control(w.clone());
+    let request = Request::Control(
+        w.clone(),
+        Options {
+            fps: 144,
+            print: true,
+            ..Default::default()
+        },
+    );
     assert!(a.call(p, request.clone(), "").is_err());
     b.grants
         .lock()
@@ -447,12 +563,17 @@ fn native_loopback() -> Result<()> {
         .lock()
         .unwrap()
         .insert(a.id.key(), (Access::Control, "test".into()));
-    let connect = |allow| -> Result<Channel> {
+    let connect = |allow, full| -> Result<Channel> {
         let mut c = a.id.connect(p.addr, p.key)?;
-        c.put(&request)?;
+        let mut req = request.clone();
+        if let Request::Control(_, ref mut options) = req {
+            options.full = full;
+        }
+        c.put(&req)?;
         for _ in 0..200 {
             if let Some(q) = b.prompts.lock().unwrap().pop_front() {
                 assert!(q.request.contains("ОТДЕЛЬНОЕ"));
+                assert_eq!(q.request.contains("ПОЛНОЕ УПРАВЛЕНИЕ"), full);
                 q.answer.send(allow).unwrap();
                 break;
             }
@@ -463,85 +584,66 @@ fn native_loopback() -> Result<()> {
             other => bail!("{other:?}"),
         }
     };
-    assert!(connect(None).is_err());
-    let mut c = connect(Some(Access::Full))?;
+    assert!(connect(None, false).is_err());
+    assert!(connect(None, true).is_err());
+    let mut c = connect(Some(Access::Full), false)?;
+    let mut reader = view::Reader::default();
     let t = Instant::now();
     let mut total = 0;
-    for i in 0..60 {
-        let events = if i == 0 {
-            vec![Input::Click(200, 200, false), Input::Text("Привет".into())]
-        } else {
-            vec![Input::Text("я".into())]
-        };
-        let (img, len, _) = view::frame(&mut c, events, false)?;
-        assert_eq!(img.size, [800, 450]);
-        assert!(img.pixels.iter().any(|px| px != &img.pixels[0]));
-        total += len;
+    for i in 0..300 {
+        let mut events = vec![Input::Heartbeat];
+        if i == 0 {
+            events.extend([
+                Input::MouseAbs { x: 200, y: 200 },
+                Input::Button {
+                    btn: Button::L,
+                    down: true,
+                },
+                Input::Button {
+                    btn: Button::L,
+                    down: false,
+                },
+                Input::Text("Привет".into()),
+            ]);
+        }
+        c.put(&(micros(), events))?;
+        let sample = reader.frame(&mut c, false)?;
+        assert_eq!(sample.image.size, [800, 450]);
+        assert!(
+            sample
+                .image
+                .pixels
+                .iter()
+                .any(|p| p != &sample.image.pixels[0])
+        );
+        total += sample.meta.len;
     }
     let dt = t.elapsed().as_secs_f64();
-    println!(
-        "800x450 EDIT · {:.2} fps · {:.2} ms · {:.3} Mbps",
-        60. / dt,
-        dt * 1000. / 60.,
-        total as f64 * 8e-6 / dt
-    );
-
-    let start = Instant::now();
-    let mut elapsed = Duration::ZERO;
-    let mut bytes = 0;
-    for _ in 0..60 {
-        let cycle = Instant::now();
-        let (_, len, _) = view::frame(&mut c, vec![Input::Text("а".into())], false)?;
-        elapsed += cycle.elapsed();
-        bytes += len;
-        thread::sleep(Duration::from_millis(33).saturating_sub(cycle.elapsed()));
-    }
-    let dt = start.elapsed().as_secs_f64();
-    println!(
-        "Paced · {:.2} fps · {:.2} ms · {:.3} Mbps",
-        60. / dt,
-        elapsed.as_secs_f64() * 1000. / 60.,
-        bytes as f64 * 8e-6 / dt
-    );
-    if pool::tools().is_ok() {
-        let t = Instant::now();
-        let mut total = 0;
-        for _ in 0..10 {
-            let (img, size, gpu) = view::frame(&mut c, vec![Input::Text("б".into())], true)?;
-            if !gpu {
-                println!("NVENC unavailable");
-                break;
-            }
-            assert_eq!(img.size, [800, 450]);
-            assert!(img.pixels.iter().any(|px| px != &img.pixels[0]));
-            total += size;
-        }
-        let dt = t.elapsed().as_secs_f64();
-        if total > 0 {
-            println!(
-                "NVENC · {:.2} fps · {:.2} ms · {:.3} Mbps",
-                10. / dt,
-                dt * 100.,
-                total as f64 * 8e-6 / dt
-            );
-        }
-    }
+    let row = serde_json::json!({"fps":300./dt,"Mbps":total as f64*8e-6/dt});
+    println!("EDIT {row}");
+    std::fs::create_dir_all("target/bench")?;
+    std::fs::write("target/bench/edit.json", row.to_string())?;
     unsafe {
         PostMessageW(hwnd, WM_APP, 0, 0);
     }
     thread::sleep(Duration::from_millis(80));
-    assert_eq!(view::frame(&mut c, vec![], false)?.0.size, [640, 360]);
+    ensure!((0..40).any(|_| {
+        reader
+            .frame(&mut c, false)
+            .is_ok_and(|s| s.image.size == [640, 360])
+    }));
     b.revoke(a.id.key());
-    assert!(view::frame(&mut c, vec![Input::Text("X".into())], false).is_err());
+    let _ = c.put(&(micros(), vec![Input::Text("X".into())]));
+    ensure!((0..40).any(|_| reader.frame(&mut c, false).is_err()));
     // Re-establish a new session, then let the target disappear.
     thread::sleep(Duration::from_millis(120));
     b.grants
         .lock()
         .unwrap()
         .insert(a.id.key(), (Access::Control, "test".into()));
-    let mut c = connect(Some(Access::Full))?;
+    let mut c = connect(Some(Access::Full), false)?;
     drop(child.stdin.take());
     assert!(child.wait()?.success());
-    assert!(view::frame(&mut c, vec![], false).is_err());
+    ensure!((0..40).any(|_| reader.frame(&mut c, false).is_err()));
     Ok(())
 }

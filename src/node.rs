@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 pub const VERSION_ERROR: &str =
-    "Несовместимая версия протокола. Обновите программу на обеих машинах до OnePC Plus v4.";
+    "Несовместимая версия протокола. Обновите программу на обеих машинах до OnePC Plus v5.";
 pub fn admin() -> bool {
     unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
 }
@@ -300,7 +300,9 @@ impl Node {
     }
     pub(crate) fn describe(r: &Request) -> String {
         match r {
-            Request::Control(w) => format!("Управление окном PID {}", w.pid),
+            Request::Control(w, o) => {
+                format!("Управление окном PID {} · системный ввод {}", w.pid, o.full)
+            }
             Request::Batch(_) => "Очередь расчётов".into(),
             Request::Console(exe, args) => format!("Console({exe:?}, {} арг.)", args.len()),
             Request::Run(exe, args) => format!("Run({exe:?}, {} арг.)", args.len()),
@@ -325,8 +327,15 @@ impl Node {
                     "{warning}ПК {name} ({source}:{port}) хочет подключиться. Разрешайте только свой ожидаемый запрос."
                 )
             }
-            Request::Control(w) => format!(
-                "ОТДЕЛЬНОЕ РАЗРЕШЕНИЕ · показ окна и управление мышью и клавиатурой до отключения (Ctrl+Alt+F10)\n{w:?}"
+            Request::Control(w, o) => format!(
+                "ОТДЕЛЬНОЕ РАЗРЕШЕНИЕ · показ окна · {} до отключения (Ctrl+Alt+F10)\n{w:?}",
+                if o.game {
+                    "ПОЛНОЕ УПРАВЛЕНИЕ: системные мышь и клавиатура · игровой режим"
+                } else if o.full {
+                    "ПОЛНОЕ УПРАВЛЕНИЕ: системные мышь и клавиатура"
+                } else {
+                    "мягкое управление"
+                }
             ),
             Request::Windows => "Показать список заголовков доступных окон (без управления)".into(),
             Request::Batch(plan) => format!(
@@ -398,7 +407,7 @@ impl Node {
                     )?;
                     a
                 };
-                return Ok(Reply::Ok(format!("v4:{a:?}")));
+                return Ok(Reply::Ok(format!("v5:{a:?}")));
             }
             ensure!(access().is_some(), "Сначала сопряжение");
             if polling {
@@ -434,8 +443,8 @@ impl Node {
                     crate::pool::tools()?;
                     return Ok(Reply::Ready);
                 }
-                Request::Control(_) | Request::Windows | Request::Batch(_) => {
-                    if let Request::Control(w) = &r {
+                Request::Control(..) | Request::Windows | Request::Batch(_) => {
+                    if let Request::Control(w, _) = &r {
                         ensure!(
                             access() == Some(Access::Control),
                             "Управление окнами не разрешено"
@@ -446,12 +455,12 @@ impl Node {
                     check()?;
                     return match r {
                         Request::Windows => Ok(Reply::Windows(crate::capture::list())),
-                        Request::Control(w) => {
+                        Request::Control(w, o) => {
                             self.audit(&format!(
                                 "{label} · разрешено управление окном PID {}",
                                 w.pid
                             ))?;
-                            crate::capture::serve(c, w, check)
+                            crate::capture::serve(c, w, o, check)
                         }
                         Request::Batch(plan) => crate::pool::serve(self, c, plan, check),
                         _ => unreachable!(),
@@ -570,7 +579,7 @@ impl Node {
         };
         match (r, get(&mut c)?) {
             (Request::Pair, Reply::Ok(v)) => Ok(Reply::Ok(
-                v.strip_prefix("v4:").context(VERSION_ERROR)?.into(),
+                v.strip_prefix("v5:").context(VERSION_ERROR)?.into(),
             )),
             (Request::Read(_), Reply::Size(size)) => {
                 save(&mut c, local, size, || Ok(()), progress)?;

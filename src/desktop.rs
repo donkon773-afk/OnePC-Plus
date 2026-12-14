@@ -603,7 +603,7 @@ impl App {
         }
     }
     pub(super) fn desktop(&mut self, ctx: &egui::Context, n: &Node) {
-        let mut exit = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut exit = !self.desk.view.typing() && ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let hosts = self.hosts();
         let online = self.remotes.iter().filter(|r| r.online).count();
         egui::TopBottomPanel::bottom("taskbar").show(ctx, |ui| {

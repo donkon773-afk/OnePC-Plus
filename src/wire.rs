@@ -157,7 +157,7 @@ impl Identity {
         Ok(Channel {
             stream,
             peer,
-            noise: h.into_transport_mode()?,
+            noise: std::sync::Arc::new(std::sync::Mutex::new(h.into_transport_mode()?)),
         })
     }
 }
@@ -178,10 +178,25 @@ fn write_packet(s: &mut TcpStream, data: &[u8]) -> Result<()> {
 pub struct Channel {
     stream: TcpStream,
     pub peer: Key,
-    noise: TransportState,
+    noise: std::sync::Arc<std::sync::Mutex<TransportState>>,
 }
 pub const BLOCK: usize = 60 * 1024;
 impl Channel {
+    // Exactly one IO owner per direction. Never hold the Noise lock across socket IO.
+    pub fn opposite(&self) -> Result<Self> {
+        Ok(Self {
+            stream: self.stream.try_clone()?,
+            peer: self.peer,
+            noise: self.noise.clone(),
+        })
+    }
+    pub fn shutdown(&self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+    pub fn stop_read(&self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Read);
+    }
+
     pub fn read_timeout(&self, seconds: u64) -> Result<()> {
         self.stream
             .set_read_timeout(Some(Duration::from_secs(seconds)))?;
@@ -190,13 +205,13 @@ impl Channel {
     pub fn send(&mut self, bytes: &[u8]) -> Result<()> {
         ensure!(bytes.len() <= BLOCK);
         let mut buf = vec![0; bytes.len() + 16];
-        let n = self.noise.write_message(bytes, &mut buf)?;
+        let n = self.noise.lock().unwrap().write_message(bytes, &mut buf)?;
         write_packet(&mut self.stream, &buf[..n])
     }
     pub fn recv(&mut self) -> Result<Vec<u8>> {
         let data = read_packet(&mut self.stream, BLOCK + 16)?;
         let mut out = vec![0; data.len()];
-        let n = self.noise.read_message(&data, &mut out)?;
+        let n = self.noise.lock().unwrap().read_message(&data, &mut out)?;
         out.truncate(n);
         Ok(out)
     }

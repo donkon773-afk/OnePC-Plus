@@ -13,7 +13,7 @@ use std::{
 const LIMIT: u64 = 1024 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Mode {
-    Video,
+    Video(bool), // true: stream copy (Matroska), false: FFV1 (NUT)
     Render {
         exe: String,
         args: Vec<String>,
@@ -27,13 +27,19 @@ pub struct Plan {
     count: u32,
 }
 impl Plan {
+    fn copy(&self) -> bool {
+        matches!(self.mode, Mode::Video(true))
+    }
+    fn part(&self, i: u32) -> String {
+        format!("{i}.{}", if self.copy() { "mkv" } else { "nut" })
+    }
     fn validate(&self) -> Result<()> {
         ensure!(
             (1..=10000).contains(&self.count) && self.first.checked_add(self.count).is_some(),
             "От 1 до 10000 частей"
         );
         match &self.mode {
-            Mode::Video => tools(),
+            Mode::Video(_) => tools(),
             Mode::Render { exe, args, ext } => {
                 ensure!(
                     checked(exe)?.is_file() && exe.to_ascii_lowercase().ends_with(".exe"),
@@ -54,7 +60,7 @@ impl Plan {
     }
     fn result(&self, i: u32) -> String {
         match &self.mode {
-            Mode::Video => format!("{i}.mp4"),
+            Mode::Video(_) => format!("{i}.mp4"),
             Mode::Render { ext, .. } => format!("frame-{i:06}.{ext}"),
         }
     }
@@ -100,10 +106,16 @@ fn run(c: &mut Command, check: &dyn Fn() -> Result<()>) -> Result<()> {
 fn process(plan: &Plan, i: u32, dir: &Path, check: &dyn Fn() -> Result<()>) -> Result<PathBuf> {
     let out = dir.join(plan.result(i));
     match &plan.mode {
-        Mode::Video => run(
+        Mode::Video(_) => run(
             ff()?
-                .args(["-protocol_whitelist", "file", "-f", "nut", "-i"])
-                .arg(dir.join(format!("{i}.nut")))
+                .args([
+                    "-protocol_whitelist",
+                    "file",
+                    "-f",
+                    if plan.copy() { "matroska" } else { "nut" },
+                    "-i",
+                ])
+                .arg(dir.join(plan.part(i)))
                 .args([
                     "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt",
                     "yuv420p", "-threads", "4", "-bf", "0",
@@ -141,14 +153,11 @@ pub fn serve(
             (plan.first..plan.first + plan.count).contains(&i) && used.insert(i) && size <= LIMIT
         );
         let tmp = tempfile::tempdir_in(&n.profile)?;
-        if matches!(plan.mode, Mode::Video) {
+        if matches!(plan.mode, Mode::Video(_)) {
             ensure!(size > 0);
             save(
                 c,
-                tmp.path()
-                    .join(format!("{i}.nut"))
-                    .to_str()
-                    .context("Путь")?,
+                tmp.path().join(plan.part(i)).to_str().context("Путь")?,
                 size,
                 &check,
                 |_, _| {},
@@ -157,7 +166,17 @@ pub fn serve(
             ensure!(size == 0)
         }
         n.audit(&format!("{} · часть {i}", code(&c.peer)))?;
-        let mut f = File::open(process(&plan, i, tmp.path(), &check)?)?;
+        let pulse = std::cell::RefCell::new((Instant::now(), &mut *c));
+        let result = process(&plan, i, tmp.path(), &|| {
+            check()?;
+            let mut state = pulse.borrow_mut();
+            if state.0.elapsed() >= Duration::from_secs(2) {
+                state.1.put(&Reply::Alive)?;
+                state.0 = Instant::now();
+            }
+            Ok(())
+        })?;
+        let mut f = File::open(result)?;
         let len = f.metadata()?.len();
         c.put(&Reply::Size(len))?;
         send_file(c, &mut f, len, &check, |_, _| {})?;
@@ -170,19 +189,29 @@ fn expect(c: &mut Channel) -> Result<Reply> {
         v => Ok(v),
     }
 }
-fn remote(c: &mut Channel, plan: &Plan, i: u32, dir: &Path) -> Result<()> {
-    if matches!(plan.mode, Mode::Video) {
-        let mut f = File::open(dir.join(format!("{i}.nut")))?;
+fn remote(c: &mut Channel, plan: &Plan, i: u32, dir: &Path, meter: &mut Meter) -> Result<()> {
+    let sent = Instant::now();
+    if matches!(plan.mode, Mode::Video(_)) {
+        let mut f = File::open(dir.join(plan.part(i)))?;
         let len = f.metadata()?.len();
         ensure!(len <= LIMIT, "Фрагмент больше 1 ГиБ");
         c.put(&Some((i, len)))?;
+        meter.upload += len;
         send_file(c, &mut f, len, || Ok(()), |_, _| {})?;
     } else {
         c.put(&Some((i, 0)))?
     }
-    let Reply::Size(len) = expect(c)? else {
-        bail!("Нет результата")
+    meter.transfer += sent.elapsed().as_secs_f64();
+    let processing = Instant::now();
+    let len = loop {
+        match expect(c)? {
+            Reply::Alive => continue,
+            Reply::Size(len) => break len,
+            _ => bail!("Нет результата"),
+        }
     };
+    meter.work += processing.elapsed().as_secs_f64();
+    let receiving = Instant::now();
     ensure!((1..=LIMIT).contains(&len));
     save(
         c,
@@ -190,11 +219,31 @@ fn remote(c: &mut Channel, plan: &Plan, i: u32, dir: &Path) -> Result<()> {
         len,
         || Ok(()),
         |_, _| {},
-    )
+    )?;
+    meter.download += len;
+    meter.transfer += receiving.elapsed().as_secs_f64();
+    Ok(())
 }
-
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Serialize)]
+struct Meter {
+    upload: u64,
+    download: u64,
+    transfer: f64,
+    work: f64,
+}
+#[derive(Default, Debug, Serialize)]
 pub struct Progress {
+    duplicate_render: bool,
+    #[serde(skip)]
+    running: BTreeMap<u32, (Instant, bool)>,
+    #[serde(skip)]
+    durations: Vec<f32>,
+    meters: BTreeMap<String, Meter>,
+    stages: BTreeMap<String, f64>,
+    ffv1: bool,
+    compare: bool,
+    #[cfg(test)]
+    mismatch: bool,
     pending: VecDeque<u32>,
     total: u32,
     done: u32,
@@ -205,16 +254,52 @@ pub struct Progress {
 type Shared = Arc<Mutex<Progress>>;
 impl Progress {
     fn split(&mut self, p: &Plan) {
+        self.running.clear();
+        self.durations.clear();
+        self.done = 0;
         self.total = p.count;
         self.pending = (p.first..p.first + p.count).collect()
     }
+    fn take_part(&mut self, video: bool) -> Option<u32> {
+        if let Some(i) = self.pending.pop_front() {
+            self.running.insert(i, (Instant::now(), false));
+            return Some(i);
+        }
+        if !(video || self.duplicate_render) {
+            return None;
+        }
+        let mut times = self.durations.clone();
+        times.sort_unstable_by(f32::total_cmp);
+        let median = if times.is_empty() {
+            0.
+        } else {
+            (times[times.len() / 2] + times[(times.len() - 1) / 2]) * 0.5
+        };
+        for (&i, (start, second)) in &mut self.running {
+            if !*second && start.elapsed().as_secs_f32() > (1.5 * median).max(5.) {
+                *second = true;
+                self.notes.push(format!("Повтор хвоста · часть {i}"));
+                return Some(i);
+            }
+        }
+        None
+    }
     fn finish(&mut self, name: &str, i: u32, t: f32, r: Result<()>) -> bool {
         if let Err(e) = r {
+            if self.running.get(&i).is_some_and(|v| v.1) {
+                self.running.insert(i, (Instant::now(), false));
+                self.notes
+                    .push(format!("{name} отключён · часть {i} ещё в работе · {e:#}"));
+                return false;
+            }
+            self.running.remove(&i);
             self.pending.push_front(i);
             self.notes
                 .push(format!("{name} отключён · часть {i} в очереди · {e:#}"));
             return false;
         }
+        self.running.remove(&i);
+        self.durations.push(t);
         self.done += 1;
         let entry = self.contributions.entry(name.into()).or_default();
         entry.0 += 1;
@@ -237,13 +322,13 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
                 let name = peer.map_or("Этот ПК".into(), |x| x.addr.to_string());
                 let connect = || -> Result<Option<Channel>> {
                     let Some(x) = peer else { return Ok(None) };
-                    if matches!(p.mode, Mode::Video) {
+                    if matches!(p.mode, Mode::Video(_)) {
                         ensure!(matches!(n.call(x, Request::VideoTools, "")?, Reply::Ready))
                     }
                     let mut c = n.id.connect(x.addr, x.key)?;
                     c.put(&Request::Batch(p.clone()))?;
                     ensure!(matches!(expect(&mut c)?, Reply::Ready));
-                    c.read_timeout(630)?;
+                    c.read_timeout(10)?;
                     Ok(Some(c))
                 };
                 let mut channel = match connect() {
@@ -256,38 +341,100 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
                 };
                 note(s, format!("{name} готов"));
                 ready.wait();
+                let mut retried = false;
                 loop {
                     let next = {
                         let mut state = s.lock().unwrap();
                         if state.done == state.total {
                             break;
                         }
-                        state.pending.pop_front()
+                        state.take_part(matches!(p.mode, Mode::Video(_)))
                     };
                     let Some(i) = next else {
                         thread::sleep(Duration::from_millis(20));
                         continue;
                     };
                     let t = Instant::now();
-                    let r = match &mut channel {
-                        Some(c) => remote(c, p, i, dir),
-                        None => (|| -> Result<()> {
-                            let tmp = tempfile::tempdir_in(dir)?;
-                            if matches!(p.mode, Mode::Video) {
-                                let file = format!("{i}.nut");
-                                fs::hard_link(dir.join(&file), tmp.path().join(file))?;
+                    // Only this coordinator can publish. A late worker owns its
+                    // private directory and channel until it finishes normally.
+                    let plan = p.clone();
+                    let base = dir.to_owned();
+                    let mut conn = channel.take();
+                    let attempt = thread::spawn(move || {
+                        let mut m = Meter::default();
+                        let result = (|| -> Result<tempfile::TempDir> {
+                            let tmp = tempfile::tempdir_in(base.parent().context("Папка")?)?;
+                            if matches!(plan.mode, Mode::Video(_)) {
+                                let file = plan.part(i);
+                                fs::hard_link(base.join(&file), tmp.path().join(file))?;
                             }
-                            let result = process(p, i, tmp.path(), &|| Ok(()))?;
-                            fs::hard_link(result, dir.join(p.result(i)))?;
-                            Ok(())
-                        })(),
-                    };
-                    if !s
-                        .lock()
-                        .unwrap()
-                        .finish(&name, i, t.elapsed().as_secs_f32(), r)
+                            if let Some(c) = &mut conn {
+                                remote(c, &plan, i, tmp.path(), &mut m)?;
+                            } else {
+                                process(&plan, i, tmp.path(), &|| Ok(()))?;
+                                m.work = t.elapsed().as_secs_f64();
+                            }
+                            Ok(tmp)
+                        })();
+                        (conn, m, result)
+                    });
+                    while !attempt.is_finished() {
+                        if !s.lock().unwrap().running.contains_key(&i) {
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    let (conn, m, result) = attempt.join().unwrap();
+                    channel = conn;
+                    let mut g = s.lock().unwrap();
+                    if !g.running.contains_key(&i) {
+                        continue;
+                    }
+                    let mut r = result.and_then(|tmp| {
+                        fs::hard_link(tmp.path().join(p.result(i)), dir.join(p.result(i)))?;
+                        Ok(())
+                    });
+                    let mut expired = false;
+                    if let Err(e) = &r
+                        && e.downcast_ref::<std::io::Error>().is_some_and(|x| {
+                            matches!(
+                                x.kind(),
+                                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                            )
+                        })
                     {
-                        return;
+                        let _ = n.audit(&format!("{name} · часть {i} · аренда истекла"));
+                        expired = true;
+                        r = r.context("аренда истекла");
+                    }
+                    {
+                        let sum = g.meters.entry(name.clone()).or_default();
+                        sum.upload += m.upload;
+                        sum.download += m.download;
+                        sum.work += m.work;
+                        sum.transfer += m.transfer;
+                    }
+                    if !g.finish(&name, i, t.elapsed().as_secs_f32(), r) {
+                        drop(g);
+                        drop(channel.take());
+                        if !expired || retried || peer.is_none() {
+                            return;
+                        }
+                        retried = true;
+                        let pause = Instant::now();
+                        while pause.elapsed() < Duration::from_secs(15) {
+                            let state = s.lock().unwrap();
+                            if state.done == state.total {
+                                return;
+                            }
+                            drop(state);
+                            thread::sleep(Duration::from_millis(50));
+                        }
+                        let Ok(next) = connect() else {
+                            return;
+                        };
+                        channel = next;
+                        note(s, format!("{name} вернулся после истечения аренды"));
                     }
                 }
                 if let Some(mut c) = channel {
@@ -373,20 +520,109 @@ fn video(
                 .is_some_and(|e| e.eq_ignore_ascii_case("mp4")),
         "Укажите новый MP4 и размер части"
     );
-    let tmp = tempfile::tempdir_in(out.parent().context("Папка")?)?;
-    let d = tmp.path();
+    let start = Instant::now();
     let info = probe(input)?;
+    stage(s, "Подсчёт", start);
+    let (ffv1, compare) = {
+        let g = s.lock().unwrap();
+        (g.ffv1, g.compare)
+    };
+    let mut copy = !ffv1;
+    loop {
+        let tmp = tempfile::tempdir_in(out.parent().context("Папка")?)?;
+        let d = tmp.path();
+        let split_start = Instant::now();
+        let parts = split_video(d, input, &info, chunk, copy, s);
+        stage(s, "Нарезка", split_start);
+        let plan = match parts {
+            Ok(p) => p,
+            Err(e) if copy => {
+                note(s, format!("Нарезка copy · {e:#} · повтор FFV1"));
+                copy = false;
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        note(
+            s,
+            format!(
+                "{} кадров · {} частей · {:?}",
+                info.frames, plan.count, plan.mode
+            ),
+        );
+        let dispatch_start = Instant::now();
+        dispatch(n, peers, &plan, d, s)?;
+        stage(s, "Очередь", dispatch_start);
+        match assemble(d, plan.count, input, &info, s) {
+            Err(e) if copy => {
+                note(s, format!("Проверка copy · {e:#} · повтор FFV1"));
+                copy = false;
+                continue;
+            }
+            r => r?,
+        }
+        fs::hard_link(d.join("final.mp4"), out)?;
+        let elapsed = start.elapsed().as_secs_f64();
+        stage(s, "Всего", start);
+        if compare {
+            let t = Instant::now();
+            run(
+                ff()?
+                    .args(["-protocol_whitelist", "file", "-i"])
+                    .arg(input)
+                    .args([
+                        "-map",
+                        "0:v:0",
+                        "-map",
+                        "0:a:0?",
+                        "-c:a",
+                        "aac",
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "medium",
+                        "-crf",
+                        "20",
+                        "-bf",
+                        "0",
+                        "-threads:v",
+                        "0",
+                        "-pix_fmt",
+                        "yuv420p",
+                    ])
+                    .arg(d.join("mono.mp4")),
+                &|| Ok(()),
+            )?;
+            note(
+                s,
+                format!(
+                    "Монолит / очередь · {:.3}×",
+                    t.elapsed().as_secs_f64() / elapsed
+                ),
+            );
+            stage(s, "Монолит", t)
+        }
+        return Ok(());
+    }
+}
+fn stage(s: &Shared, name: &str, start: Instant) {
+    *s.lock().unwrap().stages.entry(name.into()).or_default() += start.elapsed().as_secs_f64();
+}
+fn split_video(
+    d: &Path,
+    input: &Path,
+    info: &Info,
+    chunk: u32,
+    copy: bool,
+    _s: &Shared,
+) -> Result<Plan> {
     let count = info.frames.div_ceil(chunk);
-    let plan = Plan {
+    let mut plan = Plan {
         first: 0,
         count,
-        mode: Mode::Video,
+        mode: Mode::Video(copy),
     };
     plan.validate()?;
-    note(
-        s,
-        format!("{} кадров · подготовка {count} частей FFV1", info.frames),
-    );
     let mut split = ff()?;
     split
         .current_dir(d)
@@ -396,15 +632,58 @@ fn video(
             "-map",
             "0:v:0",
             "-an",
-            "-c:v",
-            "ffv1",
-            "-g",
-            "1",
             "-f",
             "segment",
             "-reset_timestamps",
             "1",
+            "-c:v",
         ]);
+    if copy {
+        run(
+            split.args([
+                "copy",
+                "-segment_time",
+                &(chunk as f64 / info.fps).to_string(),
+                "%d.mkv",
+            ]),
+            &|| Ok(()),
+        )?;
+        plan.count = fs::read_dir(d)?.count().try_into()?;
+        plan.validate()?;
+        let mut packets = 0u64;
+        for i in 0..plan.count {
+            let o = Command::new(binary("ffprobe.exe")?)
+                .creation_flags(0x08000000)
+                .args([
+                    "-v",
+                    "error",
+                    "-protocol_whitelist",
+                    "file",
+                    "-select_streams",
+                    "v:0",
+                    "-count_packets",
+                    "-show_entries",
+                    "stream=nb_read_packets",
+                    "-of",
+                    "csv=p=0",
+                ])
+                .arg(d.join(plan.part(i)))
+                .output()?;
+            ensure!(o.status.success());
+            packets += std::str::from_utf8(&o.stdout)?.trim().parse::<u32>()? as u64;
+        }
+        #[cfg(test)]
+        if _s.lock().unwrap().mismatch {
+            packets += 1;
+        }
+        ensure!(
+            packets == info.frames as u64,
+            "{packets} пакетов вместо {}",
+            info.frames
+        );
+        return Ok(plan);
+    }
+    split.args(["ffv1", "-g", "1"]);
     if count > 1 {
         let cuts = (1..count)
             .map(|i| (i * chunk).to_string())
@@ -416,7 +695,10 @@ fn video(
         split.args(["-segment_time", "864000"]);
     }
     run(split.arg("%d.nut"), &|| Ok(()))?;
-    dispatch(n, peers, &plan, d, s)?;
+    Ok(plan)
+}
+fn assemble(d: &Path, count: u32, input: &Path, info: &Info, s: &Shared) -> Result<()> {
+    let t = Instant::now();
     fs::write(
         d.join("parts.txt"),
         (0..count)
@@ -424,19 +706,25 @@ fn video(
             .collect::<String>(),
     )?;
     run(
+        ff()?.current_dir(d).args([
+            "-f",
+            "concat",
+            "-safe",
+            "1",
+            "-i",
+            "parts.txt",
+            "-c",
+            "copy",
+            "joined.mp4",
+        ]),
+        &|| Ok(()),
+    )?;
+    stage(s, "Склейка", t);
+    let t = Instant::now();
+    run(
         ff()?
             .current_dir(d)
-            .args([
-                "-f",
-                "concat",
-                "-safe",
-                "1",
-                "-i",
-                "parts.txt",
-                "-protocol_whitelist",
-                "file",
-                "-i",
-            ])
+            .args(["-i", "joined.mp4", "-protocol_whitelist", "file", "-i"])
             .arg(input)
             .args([
                 "-map",
@@ -451,6 +739,8 @@ fn video(
             ]),
         &|| Ok(()),
     )?;
+    stage(s, "Звук", t);
+    let t = Instant::now();
     let file = d.join("final.mp4");
     let result = probe(&file)?;
     note(
@@ -465,13 +755,16 @@ fn video(
             && (info.seconds - result.seconds).abs() <= 1. / info.fps + 0.002,
         "Склейка не прошла проверку"
     );
-    fs::hard_link(file, out)?;
+    stage(s, "Проверка", t);
     Ok(())
 }
 
 #[derive(Default)]
 pub struct Panel {
+    ffv1: bool,
+    compare: bool,
     render: bool,
+    duplicate_render: bool,
     input: String,
     out: String,
     args: String,
@@ -527,6 +820,10 @@ impl Panel {
             ui.label("По аргументу в строке. {frame} — номер, {out} — полный путь результата. Сцена нужна на каждом ПК. Возможны повторы.");
             ui.text_edit_multiline(&mut self.args);
             field(ui, "Расширение", &mut self.ext);
+            ui.checkbox(
+                &mut self.duplicate_render,
+                "Дублировать хвост (программа может выполниться дважды)",
+            );
             field(ui, "Новая папка результата", &mut self.out);
             ui.horizontal(|ui| {
                 ui.label("Первый кадр");
@@ -535,6 +832,16 @@ impl Panel {
                 ui.add(egui::DragValue::new(&mut self.count).range(1..=10000));
             });
         } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Нарезка");
+                ui.radio_value(
+                    &mut self.ffv1,
+                    false,
+                    "Без перекодирования (меньше трафика)",
+                );
+                ui.radio_value(&mut self.ffv1, true, "FFV1 (точно по кадрам)");
+            });
+            ui.checkbox(&mut self.compare, "Сравнить с монолитным FFmpeg");
             field(ui, "Исходное видео CFR", &mut self.input);
             field(ui, "Новый MP4", &mut self.out);
             ui.horizontal(|ui| {
@@ -570,6 +877,12 @@ impl Panel {
         {
             self.progress = Shared::default();
             let s = self.progress.clone();
+            {
+                let mut g = s.lock().unwrap();
+                g.duplicate_render = self.duplicate_render;
+                g.ffv1 = self.ffv1;
+                g.compare = self.compare;
+            }
             let n = n.clone();
             let (input, out, chunk) = (self.input.clone(), self.out.clone(), self.chunk);
             let plan = self.render.then(|| Plan {
@@ -606,6 +919,23 @@ impl Panel {
                     format!("{msg} · {:.2} с", start.elapsed().as_secs_f32()),
                 );
                 s.lock().unwrap().finished = true;
+                let path = n.profile.join(format!(
+                    "queue-{}.json",
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis()
+                ));
+                let saved = serde_json::to_vec_pretty(&*s.lock().unwrap())
+                    .map_err(std::io::Error::other)
+                    .and_then(|v| fs::write(&path, v));
+                note(
+                    &s,
+                    match saved {
+                        Ok(()) => path.display().to_string(),
+                        Err(e) => e.to_string(),
+                    },
+                );
             });
         }
     }
@@ -617,6 +947,17 @@ impl Panel {
         for (name, (count, t)) in &p.contributions {
             ui.label(format!("{name} · {count} частей · {t:.2} с"));
         }
+        for (name, m) in &p.meters {
+            ui.label(format!(
+                "{name} · ↑ {} Б ↓ {} Б · передача {:.3} с · обработка {:.3} с",
+                m.upload, m.download, m.transfer, m.work
+            ));
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (name, t) in &p.stages {
+                ui.label(format!("{name} {t:.3} с"));
+            }
+        });
         for line in &p.notes {
             ui.label(line);
         }
@@ -665,7 +1006,7 @@ impl Panel {
 fn retry() {
     let mut state = Progress::default();
     state.split(&Plan {
-        mode: Mode::Video,
+        mode: Mode::Video(false),
         first: 7,
         count: 3,
     });
@@ -681,6 +1022,15 @@ fn retry() {
 
 #[test]
 fn media_loopback() -> Result<()> {
+    media(false)
+}
+#[test]
+#[ignore]
+fn queue_bench() -> Result<()> {
+    media(true)
+}
+#[cfg(test)]
+fn media(big: bool) -> Result<()> {
     if tools().is_err() {
         println!("Нет ffmpeg/ffprobe");
         return Ok(());
@@ -708,33 +1058,65 @@ fn media_loopback() -> Result<()> {
                 "-f",
                 "lavfi",
                 "-i",
-                "testsrc2=size=640x360:rate=24",
+                if big {
+                    "testsrc2=size=1920x1080:rate=24"
+                } else {
+                    "testsrc2=size=640x360:rate=24"
+                },
                 "-f",
                 "lavfi",
                 "-i",
                 "sine=frequency=420",
                 "-t",
-                "5",
+                if big { "60" } else { "5" },
                 "-c:v",
                 "libx264",
                 "-preset",
-                "ultrafast",
+                if big { "veryfast" } else { "ultrafast" },
+                "-g",
+                if big { "48" } else { "20" },
             ])
             .arg(&input),
         &|| Ok(()),
     )?;
     thread::scope(|scope| -> Result<()> {
         let work = scope.spawn(|| -> Result<()> {
-            for (index, workers) in [&[None][..], &ids[..1], &ids[..2]].into_iter().enumerate() {
-                let k = workers.len();
-                let s = Shared::default();
-                let t = Instant::now();
-                let out = d.join(format!("result{index}.mp4"));
-                let r = video(&a, workers, &input, &out, 20, &s);
-                println!("{k} workers {:?} {:?}", t.elapsed(), s.lock().unwrap());
-                r?;
-                assert_eq!(probe(&out)?.frames, 120);
-                assert_eq!(s.lock().unwrap().contributions.len(), k);
+            let mut rows = vec![];
+            for ffv1 in [false, true] {
+                for (index, workers) in [&[None][..], &ids[..1], &ids[..2]].into_iter().enumerate()
+                {
+                    let k = workers.len();
+                    let s = Shared::default();
+                    let t = Instant::now();
+                    let out = d.join(format!("result{index}-{ffv1}.mp4"));
+                    {
+                        let mut g = s.lock().unwrap();
+                        g.ffv1 = ffv1;
+                        g.compare = big && !ffv1 && index == 0;
+                        g.mismatch = !big && !ffv1 && index == 0;
+                    }
+                    let r = video(&a, workers, &input, &out, if big { 120 } else { 20 }, &s);
+                    println!("{k} workers {:?} {:?}", t.elapsed(), s.lock().unwrap());
+                    r?;
+                    assert_eq!(probe(&out)?.frames, if big { 1440 } else { 120 });
+                    assert_eq!(s.lock().unwrap().contributions.len(), k);
+                    if big {
+                        rows.push(serde_json::to_value(&*s.lock().unwrap())?);
+                        fs::create_dir_all("target/bench")?;
+                        fs::write("target/bench/queue.json", serde_json::to_vec_pretty(&rows)?)?;
+                    } else if !ffv1 && index == 0 {
+                        assert!(
+                            s.lock()
+                                .unwrap()
+                                .notes
+                                .iter()
+                                .any(|x| x.contains("пакетов вместо"))
+                        );
+                    }
+                }
+            }
+            if big {
+                return Ok(());
             }
             let p = Plan {
                 first: 5,
@@ -767,7 +1149,58 @@ fn media_loopback() -> Result<()> {
             for i in 5..11 {
                 assert!(fs::read(d.join(p.result(i)))?.starts_with(b"\x89PNG"))
             }
-            // Drop an authenticated connection immediately after taking a frame.
+            // The slow peer completes even if its duplicate has already won.
+            let mut elapsed = vec![];
+            for duplicate in [false, true] {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+                let std::net::SocketAddr::V4(addr) = listener.local_addr()? else {
+                    unreachable!()
+                };
+                let slow = Identity::new(addr, 8)?;
+                let peer = Peer {
+                    addr,
+                    key: slow.key(),
+                };
+                let worker = thread::spawn(move || -> Result<u32> {
+                    let mut c = slow.handshake(listener.accept()?.0, None)?;
+                    ensure!(matches!(c.get::<Request>(65536)?, Request::Batch(_)));
+                    c.put(&Reply::Ready)?;
+                    let (i, _) = c.get::<Option<(u32, u64)>>(128)?.context("Нет части")?;
+                    for _ in 0..4 {
+                        thread::sleep(Duration::from_secs(2));
+                        c.put(&Reply::Alive)?;
+                    }
+                    c.put(&Reply::Size(4))?;
+                    c.send(b"late")?;
+                    c.send(&[])?;
+                    Ok(i)
+                });
+                let tmp = tempfile::tempdir_in(d)?;
+                let state = Shared::default();
+                state.lock().unwrap().duplicate_render = duplicate;
+                let now = Instant::now();
+                dispatch(
+                    &a,
+                    &[Some(peer), None],
+                    &Plan {
+                        count: 2,
+                        ..p.clone()
+                    },
+                    tmp.path(),
+                    &state,
+                )?;
+                elapsed.push(now.elapsed().as_secs_f64());
+                let i = worker.join().unwrap()?;
+                let data = fs::read(tmp.path().join(p.result(i)))?;
+                assert_eq!(data.starts_with(b"\x89PNG"), duplicate);
+                assert_eq!(data == b"late", !duplicate);
+                assert_eq!(state.lock().unwrap().done, 2);
+            }
+            println!("Tail {elapsed:?}");
+            assert!(elapsed[1] < elapsed[0]);
+            fs::create_dir_all("target/bench")?;
+            fs::write("target/bench/tail.json", serde_json::to_vec(&elapsed)?)?;
+            // A silent peer does not renew its lease.
             let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
             let std::net::SocketAddr::V4(addr) = listener.local_addr()? else {
                 unreachable!()
@@ -782,16 +1215,24 @@ fn media_loopback() -> Result<()> {
                 ensure!(matches!(ch.get::<Request>(65536)?, Request::Batch(_)));
                 ch.put(&Reply::Ready)?;
                 let (i, _) = ch.get::<Option<(u32, u64)>>(128)?.context("Нет части")?;
+                thread::sleep(Duration::from_secs(12));
                 Ok(i)
             });
             let retry = Shared::default();
             let p = Plan { first: 30, ..p };
+            let time = Instant::now();
             dispatch(&a, &[Some(peer), None], &p, d, &retry)?;
+            println!("Lease {:?}", time.elapsed());
+            fs::write(
+                "target/bench/lease.json",
+                serde_json::to_vec(&time.elapsed().as_secs_f64())?,
+            )?;
+            assert!(time.elapsed().as_secs() < 15);
             let lost = disconnect.join().unwrap()?;
             let stats = retry.lock().unwrap();
             println!("Disconnect · {lost} · {stats:?}");
             assert_eq!(stats.contributions["Этот ПК"].0, 6);
-            assert!(stats.notes.iter().any(|n| n.contains("в очереди")));
+            assert!(stats.notes.iter().any(|n| n.contains("аренда истекла")));
             assert!(fs::read(d.join(p.result(lost)))?.starts_with(b"\x89PNG"));
             Ok(())
         });

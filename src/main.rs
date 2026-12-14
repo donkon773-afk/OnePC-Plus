@@ -18,6 +18,7 @@ mod store;
 mod tests;
 mod tree;
 mod view;
+mod wgc;
 mod wire;
 
 use actions::*;

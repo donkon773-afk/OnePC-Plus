@@ -56,6 +56,9 @@ fn loopback() -> Result<()> {
     let mut legacy = a.id.connect(pb.addr, pb.key)?;
     legacy.put(&Request::PlusPair)?;
     assert!(matches!(legacy.get::<Reply>(4096)?,Reply::Error(e) if e.contains("обеих машинах")));
+    let mut legacy = a.id.connect(pb.addr, pb.key)?;
+    legacy.put(&serde_json::json!({"EasyPair":["v4",45000]}))?;
+    assert!(matches!(legacy.get::<Reply>(4096)?,Reply::Error(e) if e.contains("v5")));
     assert!(b.prompts.lock().unwrap().is_empty());
     let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let std::net::SocketAddr::V4(addr) = listener.local_addr()? else {
@@ -110,11 +113,14 @@ fn loopback() -> Result<()> {
     }
     let denied = approve(&a, &b, pb, Request::Windows, "", None).unwrap_err();
     assert!(denied.to_string().contains("Отклонено"));
-    let invalid = Request::Control(crate::capture::Window {
-        handle: 0,
-        pid: 0,
-        title: "test".into(),
-    });
+    let invalid = Request::Control(
+        crate::capture::Window {
+            handle: 0,
+            pid: 0,
+            title: "test".into(),
+        },
+        Default::default(),
+    );
     assert!(a.call(pb, invalid.clone(), "").is_err());
     assert!(b.prompts.lock().unwrap().is_empty());
     let path = |f: &str| dir.join(f).display().to_string().replace('/', "\\");
