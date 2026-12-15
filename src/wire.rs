@@ -294,3 +294,62 @@ pub fn announcement_info(private: &[u8], packet: &[u8]) -> Result<(Key, String)>
         .try_into()?;
     Ok((key, std::str::from_utf8(&buf[..n])?.to_owned()))
 }
+
+// Video gets independent keys. The second IK transcript and both ephemeral
+// port numbers travel inside the authenticated RPC, never in clear UDP.
+impl Identity {
+    pub(crate) fn video_socket(
+        &self,
+        c: &mut Channel,
+        viewer: bool,
+    ) -> Result<Option<(std::net::UdpSocket, snow::StatelessTransportState)>> {
+        let std::net::SocketAddr::V4(remote) = c.stream.peer_addr()? else {
+            anyhow::bail!("IPv4")
+        };
+        let local = self.route(*remote.ip())?;
+        let socket = std::net::UdpSocket::bind((local, 0)).ok();
+        let port = socket
+            .as_ref()
+            .and_then(|s| s.local_addr().ok())
+            .map_or(0, |s| s.port());
+        let b = Builder::new("Noise_IK_25519_ChaChaPoly_SHA256".parse()?)
+            .prologue(b"OnePC Plus/video/1")
+            .local_private_key(&self.pair.private);
+        let mut h = if viewer {
+            b.remote_public_key(&c.peer).build_initiator()?
+        } else {
+            b.build_responder()?
+        };
+        let mut buf = [0u8; 256];
+        let mut peer_port = 0;
+        for _ in 0..2 {
+            if h.is_my_turn() {
+                let n = h.write_message(&port.to_be_bytes(), &mut buf)?;
+                c.send(&buf[..n])?;
+            } else {
+                let data = c.recv()?;
+                ensure!(data.len() <= 256 && h.read_message(&data, &mut buf)? == 2);
+                ensure!(
+                    h.get_remote_static() == Some(c.peer.as_slice()),
+                    "Ключ видеоканала изменился"
+                );
+                peer_port = u16::from_be_bytes([buf[0], buf[1]]);
+            }
+        }
+        let Some(socket) = socket.filter(|_| peer_port != 0) else {
+            return Ok(None);
+        };
+        socket.connect(Addr::new(*remote.ip(), peer_port))?;
+        let _ = socket2::SockRef::from(&socket).set_recv_buffer_size(4 * 1024 * 1024);
+        socket.set_read_timeout(Some(Duration::from_millis(15)))?;
+        let noise = h.into_stateless_transport_mode()?;
+        if viewer {
+            // Prime the outbound UDP flow for stateful LAN firewalls. Directional
+            // keys are independent. This side sends no other video datagrams.
+            let n = noise.write_message(0, b"ready", &mut buf[8..])?;
+            buf[..8].fill(0);
+            let _ = socket.send(&buf[..8 + n]);
+        }
+        Ok(Some((socket, noise)))
+    }
+}

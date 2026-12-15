@@ -30,6 +30,7 @@ mod tree;
 mod unified;
 mod update;
 mod update_v2;
+mod video;
 mod view;
 mod wgc;
 mod wire;

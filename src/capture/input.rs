@@ -70,7 +70,7 @@ fn permit(host: u32, target: u32) -> Result<()> {
     );
     Ok(())
 }
-pub(super) fn verify(w: &Window) -> Result<()> {
+pub(crate) fn verify(w: &Window) -> Result<()> {
     permit(integrity(std::process::id())?, integrity(w.pid)?)
 }
 trait Injector {
@@ -83,6 +83,7 @@ struct Held<I: Injector> {
     sink: I,
     ups: Vec<Input>,
     pulse: Instant,
+    unrestricted: bool,
 }
 impl<I: Injector> Drop for Held<I> {
     fn drop(&mut self) {
@@ -95,6 +96,7 @@ impl<I: Injector> Held<I> {
             sink,
             ups: vec![],
             pulse: Instant::now(),
+            unrestricted: false,
         }
     }
     fn release(&mut self) {
@@ -137,23 +139,28 @@ impl<I: Injector> Held<I> {
             } => {
                 let k = *vk;
                 // Only virtual keys from the viewer. Never trust peer-supplied scan codes.
-                ensure!(
-                    matches!(k,8|9|13|16..=18|27|32..=40|45..=46|48..=57|65..=90|91|92|112..=123)
-                );
+                ensure!(matches!(k, 8..=254) && !matches!(k, 0xE5 | 0xE7));
                 *scan = 0;
-                *extended = matches!(k, 33..=40 | 45 | 46);
+                *extended = matches!(k, 33..=40 | 45 | 46 | 91..=93 | 111 | 163 | 165)
+                    || (k == 13 && *extended);
                 let active = |code| {
                     self.ups
                         .iter()
                         .any(|x| matches!(x,Input::Key{vk,..} if *vk==code))
                         || self.sink.local(code)
                 };
-                let (ctrl, alt) = (active(17), active(18));
+                let (ctrl, alt) = (
+                    active(17) || active(162) || active(163),
+                    active(18) || active(164) || active(165),
+                );
                 if *down
-                    && (matches!(k, 91 | 92)
-                        || k == 9 && alt
-                        || k == 27 && (ctrl || alt)
-                        || matches!(k, 120 | 121 | 46) && ctrl && alt)
+                    && (matches!(k, 120 | 121 | 46) && ctrl && alt
+                        || !self.unrestricted
+                            && (matches!(k, 91 | 92)
+                                || k == 9 && alt
+                                || k == 27 && (ctrl || alt)
+                                || matches!(k, 18 | 164 | 165) && (active(9) || active(27))
+                                || matches!(k, 17 | 162 | 163) && active(27)))
                 {
                     return Ok(());
                 }
@@ -176,7 +183,12 @@ impl<I: Injector> Held<I> {
         };
         let pos = self.ups.iter().position(|v| v == &up);
         if down {
-            self.sink.emit(&e)?;
+            let mut press = up.clone();
+            match &mut press {
+                Input::Key { down, .. } | Input::Button { down, .. } => *down = true,
+                _ => unreachable!(),
+            }
+            self.sink.emit(&press)?;
             if pos.is_none() {
                 self.ups.push(up)
             }
@@ -193,12 +205,13 @@ fn belongs(h: HWND, pid: u32) -> bool {
         GetWindowThreadProcessId(h, &mut id) != 0 && id == pid
     }
 }
-pub(super) fn focused(w: &Window) -> bool {
+pub(crate) fn focused(w: &Window) -> bool {
     unsafe { belongs(GetForegroundWindow(), w.pid) }
 }
 struct Native<'a> {
     game: bool,
     w: &'a Window,
+    desktop: Option<&'a crate::video::desktop::Monitor>,
     full: bool,
     pos: POINT,
     buttons: usize,
@@ -242,18 +255,23 @@ impl Injector for Native<'_> {
             e,
             Input::Key { down: false, .. } | Input::Button { down: false, .. }
         );
-        let root = if self.full && release {
+        let root = if self.desktop.is_some() || self.full && release {
             self.w.handle as HWND
         } else {
             self.w.target()?
         };
         unsafe {
             if let MouseAbs { x, y } = *e {
-                let (w, h) = self.w.dimensions()?;
-                self.pos = POINT {
-                    x: (x as usize * (w - 1) / 65535) as i32,
-                    y: (y as usize * (h - 1) / 65535) as i32,
-                };
+                if let Some(m) = self.desktop {
+                    let (x, y) = m.point(x, y);
+                    self.pos = POINT { x, y };
+                } else {
+                    let (w, h) = self.w.dimensions()?;
+                    self.pos = POINT {
+                        x: (x as usize * (w - 1) / 65535) as i32,
+                        y: (y as usize * (h - 1) / 65535) as i32,
+                    };
+                }
             }
             let mut pt = self.pos;
             if self.full {
@@ -263,7 +281,9 @@ impl Injector for Native<'_> {
                         ensure!(std::env::var("ONEPC_OWNER_INPUT").as_deref() == Ok("YES"));
                         ensure!(GetForegroundWindow() == root && belongs(root, self.w.pid));
                     }
-                    if !release {
+                    if self.desktop.is_some() {
+                        ensure!(unlocked(), "Рабочий стол заблокирован");
+                    } else if !release {
                         self.w.target()?;
                         ensure!(focused(self.w), "Окно не в фокусе на удалённом ПК")
                     }
@@ -301,21 +321,32 @@ impl Injector for Native<'_> {
                     })
                 };
                 if matches!(e, Input::Button { down: true, .. } | Wheel { .. }) {
-                    ensure!(
-                        GetCursorPos(&mut pt) != 0 && belongs(WindowFromPoint(pt), self.w.pid),
-                        "Указатель вне окна"
-                    );
-                    let mut area = RECT::default();
-                    ensure!(
-                        ScreenToClient(root, &mut pt) != 0
-                            && GetClientRect(root, &mut area) != 0
-                            && PtInRect(&area, pt) != 0
-                    );
+                    if let Some(m) = self.desktop {
+                        ensure!(
+                            GetCursorPos(&mut pt) != 0
+                                && ((pt.x - m.left) as u32) < m.width
+                                && ((pt.y - m.top) as u32) < m.height,
+                            "Указатель вне монитора"
+                        );
+                    } else {
+                        ensure!(
+                            GetCursorPos(&mut pt) != 0 && belongs(WindowFromPoint(pt), self.w.pid),
+                            "Указатель вне окна"
+                        );
+                        let mut area = RECT::default();
+                        ensure!(
+                            ScreenToClient(root, &mut pt) != 0
+                                && GetClientRect(root, &mut area) != 0
+                                && PtInRect(&area, pt) != 0
+                        );
+                    }
                 }
                 match *e {
                     MouseRel { dx, dy } if self.game => mouse(MOUSEEVENTF_MOVE, 0, dx, dy)?,
                     MouseAbs { .. } => {
-                        ensure!(ClientToScreen(root, &mut pt) != 0);
+                        if self.desktop.is_none() {
+                            ensure!(ClientToScreen(root, &mut pt) != 0);
+                        }
                         let norm = |v: i32, origin, extent| {
                             (((v - GetSystemMetrics(origin)) as i64 * 65535)
                                 / (GetSystemMetrics(extent) - 1).max(1) as i64)
@@ -344,15 +375,13 @@ impl Injector for Native<'_> {
                                 },
                         )?
                     }
-                    Input::Key { vk, down, .. } => key(
+                    Input::Key {
+                        vk, down, extended, ..
+                    } => key(
                         vk,
                         0,
                         if down { 0 } else { KEYEVENTF_KEYUP }
-                            | if matches!(vk, 33..=40 | 45 | 46) {
-                                KEYEVENTF_EXTENDEDKEY
-                            } else {
-                                0
-                            },
+                            | if extended { KEYEVENTF_EXTENDEDKEY } else { 0 },
                     )?,
                     Text(ref s) => {
                         for ch in s.encode_utf16() {
@@ -441,7 +470,7 @@ impl Injector for Native<'_> {
         }
     }
 }
-pub(super) fn listen(
+pub(crate) fn listen(
     w: &Window,
     options: Options,
     rx: mpsc::Receiver<(u64, Vec<Input>)>,
@@ -452,6 +481,7 @@ pub(super) fn listen(
     let mut held = Held::new(Native {
         game: options.game,
         w,
+        desktop: None,
         full,
         pos: POINT::default(),
         buttons: 0,
@@ -468,6 +498,44 @@ pub(super) fn listen(
                         echo.store(stamp, Ordering::Release)
                     }
                     held.route(e, !full || focused(w))?
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => (),
+            Err(_) => return Ok(()),
+        }
+    }
+}
+pub(crate) fn desktop(
+    m: &crate::video::desktop::Monitor,
+    unified: bool,
+    rx: mpsc::Receiver<(u64, Vec<Input>)>,
+    allowed: impl Fn() -> Result<()>,
+) -> Result<()> {
+    let dummy = Window {
+        handle: 0,
+        pid: 0,
+        title: String::new(),
+    };
+    let mut held = Held::new(Native {
+        game: false,
+        w: &dummy,
+        desktop: Some(m),
+        full: true,
+        pos: POINT::default(),
+        buttons: 0,
+    });
+    held.unrestricted = unified;
+    loop {
+        allowed()?;
+        ensure!(
+            unlocked() && held.tick(true),
+            "Рабочий стол недоступен или нет heartbeat"
+        );
+        match rx.recv_timeout(Duration::from_millis(10)) {
+            Ok((_, events)) => {
+                for e in events {
+                    allowed()?;
+                    held.event(e)?
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => (),
@@ -495,6 +563,9 @@ fn safety() -> Result<()> {
         &[91][..],
         &[92],
         &[18, 9],
+        &[165, 9],
+        &[163, 27],
+        &[9, 164],
         &[18, 27],
         &[17, 27],
         &[17, 16, 27],
@@ -507,6 +578,14 @@ fn safety() -> Result<()> {
         }
         assert_eq!(h.sink.0.borrow().len(), keys.len() - 1);
     }
+    let mut unified = Held::new(Mock::default());
+    unified.unrestricted = true;
+    for k in [91, 18, 9, 17, 27] {
+        unified.event(key(k))?;
+    }
+    assert_eq!(unified.sink.0.borrow().len(), 5);
+    unified.event(key(121))?;
+    assert_eq!(unified.sink.0.borrow().len(), 5);
     for cause in [
         "release",
         "disconnect",

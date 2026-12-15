@@ -50,6 +50,9 @@ pub enum Request {
     LinkStartAgent(LinkAgentMode, u16),
     LinkDeploy(LinkDeploySpec),
     LinkActivity(LinkActivityNotice),
+    // Этап 3: видео и весь стол.
+    Monitors,
+    Stream(crate::video::Target, crate::capture::Options, bool),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -119,6 +122,7 @@ pub enum Reply {
     Manifest(crate::cas::Manifest),
     Missing(Vec<String>),
     LinkInfo(LinkRemoteState),
+    Monitors(Vec<crate::video::desktop::Monitor>),
 }
 pub fn checked(input: &str) -> Result<PathBuf> {
     let bytes = input.as_bytes();
