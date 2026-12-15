@@ -1,8 +1,8 @@
-use crate::profile::{self, Profile};
+use crate::profile::{Profile, Speed};
 use serde::{Deserialize, Serialize};
 use std::{
     net::{IpAddr, Ipv4Addr},
-    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Instant,
 };
 use sysinfo::{Disks, Gpus, Networks, ProcessesToUpdate, System};
@@ -28,11 +28,12 @@ pub struct Meter {
     drives: Disks,
     gpus: Option<Gpus>,
     last: Instant,
-    prof_dir: PathBuf,
-    speed: profile::Speed,
+    /// Общий с фоновым замером результат; sample() его только читает и
+    /// никогда не запускает замер сам.
+    speed: Arc<Mutex<Speed>>,
 }
 impl Meter {
-    pub fn new(profile_dir: &Path) -> Self {
+    pub fn new(speed: Arc<Mutex<Speed>>) -> Self {
         let mut system = System::new().unwrap();
         system.refresh_cpu_all();
         Self {
@@ -41,8 +42,7 @@ impl Meter {
             drives: Disks::new().unwrap(),
             gpus: Gpus::new().ok(),
             last: Instant::now(),
-            prof_dir: profile_dir.to_owned(),
-            speed: profile::Speed::default(),
+            speed,
         }
     }
     pub fn sample(&mut self) -> Stats {
@@ -56,10 +56,9 @@ impl Meter {
         if let Some(g) = &mut self.gpus {
             g.refresh(true);
         }
-        // Замер скорости — не чаще раза в сутки, кэш в папке профиля узла.
-        self.speed = profile::speed_cached(&self.prof_dir, &self.speed);
+        // Замер скорости идёт отдельным потоком (см. node.rs); здесь — только чтение.
         let mut prof = Profile::sample_cheap();
-        prof.speed = self.speed.clone();
+        prof.speed = self.speed.lock().unwrap().clone();
         Stats {
             host: System::host_name().unwrap_or_default(),
             cpu: s

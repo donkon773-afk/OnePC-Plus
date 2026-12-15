@@ -150,10 +150,37 @@ impl Node {
             tool: Mutex::default(),
         });
         node.audit(&format!("Старт {addr}"))?;
+        // Общий результат замера скорости: Meter его читает, а отдельный поток
+        // меряет (один раз при старте, если кэш протух, и далее не чаще раза в
+        // сутки) и складывает в папку профиля.
+        let speed = Arc::new(Mutex::new(crate::profile::load_cached(profile)));
+        {
+            let speed = speed.clone();
+            let dir = profile.to_owned();
+            let weak = Arc::downgrade(&node);
+            thread::spawn(move || {
+                while weak.upgrade().is_some() {
+                    // Замер — без удержания блокировки: sample() читает этот кэш
+                    // и не должен ждать окончания замера. В тестах замер не
+                    // запускаем: он не нужен и нагружает CPU параллельных тестов.
+                    if !cfg!(test) && speed.lock().unwrap().stale() {
+                        let fresh = crate::profile::bench_speed();
+                        let mut s = speed.lock().unwrap();
+                        *s = fresh;
+                        crate::profile::save(&dir, &s);
+                    }
+                    for _ in 0..60 {
+                        if weak.upgrade().is_none() {
+                            return;
+                        }
+                        thread::sleep(Duration::from_secs(1));
+                    }
+                }
+            });
+        }
         let weak = Arc::downgrade(&node);
-        let meter_dir = profile.to_owned();
         thread::spawn(move || {
-            let mut meter = Meter::new(&meter_dir);
+            let mut meter = Meter::new(speed);
             while let Some(n) = weak.upgrade() {
                 *n.stats.lock().unwrap() = meter.sample();
                 drop(n);

@@ -62,7 +62,8 @@ fn now_secs() -> u64 {
 }
 
 impl Speed {
-    fn stale(&self) -> bool {
+    /// Замер протух: пора мерить заново (не чаще раза в сутки по TTL).
+    pub fn stale(&self) -> bool {
         self.measured_at == 0
             || now_secs().saturating_sub(self.measured_at) >= SPEED_TTL_SECS
     }
@@ -236,25 +237,24 @@ fn speed_cache_path(dir: &Path) -> std::path::PathBuf {
     dir.join("node-profile.json")
 }
 
-/// Замеренная скорость с кэшем в папке профиля: перезамер не чаще раза в сутки.
-pub fn speed_cached(dir: &Path, current: &Speed) -> Speed {
-    if !current.stale() {
-        return current.clone();
-    }
-    if let Ok(bytes) = std::fs::read(speed_cache_path(dir))
-        && let Ok(cached) = serde_json::from_slice::<Speed>(&bytes)
-        && !cached.stale()
-    {
-        return cached;
-    }
-    let fresh = bench_speed();
-    if let Ok(bytes) = serde_json::to_vec_pretty(&fresh) {
+/// Свежий кэш замера скорости из папки профиля; протухший или битый — как
+/// отсутствие замера (вернёт `Speed::default()`, т.е. stale).
+pub fn load_cached(dir: &Path) -> Speed {
+    std::fs::read(speed_cache_path(dir))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Speed>(&bytes).ok())
+        .filter(|s| !s.stale())
+        .unwrap_or_default()
+}
+
+/// Best-effort сохранение замера в папку профиля (tmp + rename).
+pub fn save(dir: &Path, s: &Speed) {
+    if let Ok(bytes) = serde_json::to_vec_pretty(s) {
         let tmp = speed_cache_path(dir).with_extension("tmp");
         if std::fs::write(&tmp, bytes).is_ok() {
             let _ = std::fs::rename(&tmp, speed_cache_path(dir));
         }
     }
-    fresh
 }
 
 #[cfg(test)]
@@ -352,8 +352,7 @@ mod tests {
     #[test]
     fn measure_local() {
         let p = Profile::sample_cheap();
-        let dir = tempfile::tempdir().unwrap();
-        let s = speed_cached(dir.path(), &Speed::default());
+        let s = bench_speed();
         println!("VRAM: {:?}", p.vram);
         println!("BATTERY: {:?}", p.battery);
         println!("FULLSCREEN_GAME: {}", p.fullscreen_game);
@@ -367,22 +366,49 @@ mod tests {
     }
 
     #[test]
-    fn speed_cache_reused_within_a_day() {
+    fn speed_cache_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let fresh = Speed {
             hash_mbps: 123.,
             compress_mbps: 45.,
             measured_at: now_secs(),
         };
-        let got = speed_cached(dir.path(), &fresh);
+        save(dir.path(), &fresh);
+        let got = load_cached(dir.path());
         assert_eq!(got.hash_mbps, 123.);
-        // Устаревший кэш перезамеряется (замер идёт в tempdir, не в профиль узла).
-        let stale = Speed {
-            measured_at: 1,
-            ..Default::default()
+        assert!(!got.stale());
+        // Протухший кэш не подхватывается.
+        save(
+            dir.path(),
+            &Speed {
+                measured_at: 1,
+                ..Default::default()
+            },
+        );
+        assert!(load_cached(dir.path()).stale());
+        // Битый файл — как отсутствие кэша.
+        std::fs::write(speed_cache_path(dir.path()), b"nope").unwrap();
+        assert!(load_cached(dir.path()).stale());
+    }
+
+    #[test]
+    fn sample_reads_probe_without_bench() {
+        use crate::metrics::Meter;
+        use std::sync::{Arc, Mutex};
+        let dir = tempfile::tempdir().unwrap();
+        let fresh = Speed {
+            hash_mbps: 1.,
+            compress_mbps: 1.,
+            measured_at: now_secs(),
         };
-        let got = speed_cached(dir.path(), &stale);
-        assert!(got.measured_at > 1);
-        assert!(got.hash_mbps > 0.);
+        save(dir.path(), &fresh);
+        let probe = Arc::new(Mutex::new(load_cached(dir.path())));
+        let mut meter = Meter::new(probe);
+        let t = Instant::now();
+        let s = meter.sample();
+        // sample() не ждёт замер: читает готовый результат из общего кэша.
+        assert!(t.elapsed().as_secs() < 2, "sample() заблокирован замером");
+        assert_eq!(s.profile.speed.measured_at, fresh.measured_at);
+        assert_eq!(s.profile.speed.hash_mbps, 1.);
     }
 }

@@ -84,3 +84,32 @@
   десктоп+ноутбук, особенно когда ноутбук на батарее или в игре.
 - Сказать, устраивает ли шкала `speed_factor` (референсы 2000/150 МБ/с) — при
   желании подкрутить под его машины.
+
+## Исправление после ревью (замер не блокирует снимок Stats)
+
+Проблема: `Meter::sample()` синхронно вызывал замер скорости, поэтому в первые
+секунды жизни узла снимок `Stats` оставался пустым — падали `tests::loopback`
+(`s.ram.1 > 0`) и `unified::tests::unified_loopback` (таймаут ожидания).
+
+Теперь:
+- замер скорости выполняет **отдельный фоновый поток**, запущенный при старте
+  узла (`node.rs`): один раз при старте (если кэш `node-profile.json` протух или
+  отсутствует) и далее не чаще раза в сутки (проверка `Speed::stale()`, TTL
+  24 ч), результат складывается в папку профиля;
+- поток замера **не держит блокировку** во время замера — `Meter::sample()`
+  только читает готовый `Arc<Mutex<Speed>>` и никогда не ждёт и не запускает
+  замер сам (тест `profile::tests::sample_reads_probe_without_bench`);
+- в тестовых сборках (`cfg!(test)`) фоновый замер не запускается — он не нужен
+  тестам и в debug (~9 с) нагружал CPU параллельных тестов; замер и кэш покрыты
+  юнит-тестами напрямую.
+
+Проверка после исправления (ветка `v2/node-profile-mistral`, сборка на F:, т.к.
+на G: нет места):
+- `cargo test --offline --target-dir F:/onepc-build/mistral` — **29 passed,
+  0 failed** (в т.ч. `tests::loopback` и `unified::tests::unified_loopback`), 10
+  ignored; раньше падали оба.
+- `cargo clippy --offline --all-targets --target-dir F:/onepc-build/mistral` —
+  без замечаний (exit 0, нет warning).
+- `cargo build --offline --release --target-dir F:/onepc-build/mistral` —
+  `Finished release profile in 2m14s`, exe:
+  `F:\onepc-build\mistral\release\onepc-plus.exe`.
