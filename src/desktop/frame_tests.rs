@@ -144,6 +144,53 @@ fn frames_mouse_keys_and_two_explorers() -> Result<()> {
         desk.stack.frames.last().unwrap().rect.size(),
         moved.size() + vec2(30., 22.)
     );
+    // Side-by-side: target the second explorer's blank area. The shell
+    // must queue a copy to its directory, without changing icon placement.
+    desk.stack.focus(first);
+    for f in &mut desk.stack.frames {
+        let x = if f.id == first { 20. } else { 540. };
+        f.rect = Rect::from_min_size(pos2(x, 45.), vec2(470., 490.));
+    }
+    for _ in 0..100 {
+        frame(&mut desk, vec![]);
+        if desk.tiles[&first].iter().any(|(_, i)| i == &a) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5))
+    }
+    frame(&mut desk, vec![]);
+    let from = desk.tiles[&first]
+        .iter()
+        .find(|(_, i)| i == &a)
+        .unwrap()
+        .0
+        .center();
+    let to = desk.grids[&second].center();
+    frame(&mut desk, mouse(from, PointerButton::Primary, true));
+    frame(&mut desk, vec![E::PointerMoved(from + vec2(14., 0.))]);
+    frame(&mut desk, vec![E::PointerMoved(to)]);
+    frame(&mut desk, mouse(to, PointerButton::Primary, false));
+    assert!(
+        matches!(&desk.dialog,Some(Dialog::Confirm(Change::Copy(items,dest,false,false))) if items==std::slice::from_ref(&a) && dest==&b)
+    );
+    let dest = Path::new(&b.path).join(a.name());
+    assert!(!dest.exists());
+    assert_eq!(desk.layout.at(&a), Pos2::ZERO);
+    let Some(Dialog::Confirm(action)) = desk.dialog.take() else {
+        unreachable!()
+    };
+    desk.request = Some(action);
+    for _ in 0..200 {
+        frame(&mut desk, vec![]);
+        if !desk.busy() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!desk.busy(), "{}", desk.message);
+    assert_eq!(fs::read(dest)?, b"abc");
+    assert_eq!(fs::read(&a.path)?, b"abc");
+    assert_eq!(desk.layout.at(&a), Pos2::ZERO);
     desk.start = true;
     frame(&mut desk, vec![]);
     desk.escape();
