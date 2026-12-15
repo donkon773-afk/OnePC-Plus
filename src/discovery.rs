@@ -73,6 +73,10 @@ impl Node {
                 let mut c = self.id.update_channel(s, None)?;
                 return self.serve_update(&mut c, a);
             }
+            if tag == *crate::update::TAG_V2 {
+                let mut c = self.id.update_v2_channel(s, None)?;
+                return self.serve_update_v2(&mut c, a);
+            }
             ensure!(tag == *b"\xffOP4");
             let mut recipient = [0; 32];
             s.read_exact(&mut recipient)?;

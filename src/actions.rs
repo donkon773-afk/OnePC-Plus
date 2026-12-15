@@ -38,6 +38,55 @@ pub enum Request {
     Run(String, Vec<String>),
     Stop(Process),
     Compute(Job, u64),
+    // Stage 7: BlackFox Link integration RPCs (strictly appended to the end of enum Request; no paths/URLs).
+    LinkState,
+    LinkStartAgent(LinkAgentMode, u16),
+    LinkDeploy(LinkDeploySpec),
+    LinkActivity(LinkActivityNotice),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkAgentMode {
+    #[default]
+    Agent,
+    BfmoeWorker,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkDeploySpec {
+    pub action: String,
+    pub channel: String,
+    #[serde(default)]
+    pub target_version: Option<String>,
+    #[serde(default)]
+    pub start_agent_after: bool,
+    #[serde(default)]
+    pub source_port: u16,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LinkActivityNotice {
+    pub active: bool,
+    pub engine: String,
+    pub model_label: String,
+    pub layers: String,
+    pub ttl_sec: u32,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LinkRemoteState {
+    pub allow_link: bool,
+    pub is_admin: bool,
+    pub onepc_version: String,
+    pub update_v2_capable: bool,
+    pub installed: bool,
+    pub install_kind: Option<String>,
+    pub link_version: Option<String>,
+    pub agent_running: bool,
+    pub agent_port: Option<u16>,
+    pub rpc_running: bool,
+    pub rpc_port: Option<u16>,
+    pub bfmoe_worker_running: bool,
+    pub bfmoe_worker_port: Option<u16>,
 }
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 pub enum Job {
@@ -59,6 +108,7 @@ pub enum Reply {
     Alive,
     Ready,
     Error(String),
+    LinkInfo(LinkRemoteState),
 }
 pub fn checked(input: &str) -> Result<PathBuf> {
     let bytes = input.as_bytes();

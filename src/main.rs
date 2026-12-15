@@ -6,6 +6,8 @@ mod dashboard;
 mod desktop;
 mod discovery;
 mod easy;
+mod integration;
+mod integration_http;
 mod jobs;
 mod metrics;
 mod node;
@@ -17,12 +19,15 @@ mod release;
 mod restart;
 #[cfg(test)]
 mod service_model;
+#[cfg(test)]
+mod stage7_tests;
 mod store;
 #[cfg(test)]
 mod tests;
 mod tree;
 mod unified;
 mod update;
+mod update_v2;
 mod view;
 mod wgc;
 mod wire;
@@ -226,6 +231,10 @@ impl App {
                         Ok(Reply::Stats(s)) => Some(s),
                         _ => None,
                     };
+                    n.integration.update_remote_stats(p.key, data.clone());
+                    if data.is_some() {
+                        let _ = n.refresh_peer_link_state(p);
+                    }
                     let _ = tx.send(Ok(Event::Poll(p, data)));
                 });
             }
@@ -515,6 +524,7 @@ impl App {
             n.poll_updates();
             if !self.busy
                 && !n.mode.busy()
+                && !n.integration.has_any_active_workload()
                 && !self.desk.active
                 && n.prompts.lock().unwrap().is_empty()
                 && let Some(pkg) = n.take_update()
@@ -560,6 +570,52 @@ impl App {
                 }
             });
             if let Some(n) = &node {
+                let self_workload = n.integration.active_workload(n.id.key());
+                let managed = n.integration.managed_agent_running();
+                if self_workload.is_some() || managed.is_some() {
+                    ui.add_space(4.);
+                    egui::Frame::group(ui.style())
+                        .fill(Color32::from_rgb(78, 44, 12))
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                if let Some(w) = &self_workload {
+                                    let model = if w.model_label.is_empty() {
+                                        "нейросеть"
+                                    } else {
+                                        &w.model_label
+                                    };
+                                    let layers = if w.layers.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!(" · слои {}", w.layers)
+                                    };
+                                    ui.colored_label(
+                                        Color32::from_rgb(255, 200, 90),
+                                        format!(
+                                            "● BlackFox Link нагружает это устройство: {} · {model}{layers}",
+                                            if w.engine.is_empty() { "Link" } else { &w.engine }
+                                        ),
+                                    );
+                                }
+                                if let Some((pid, _, port)) = managed {
+                                    ui.colored_label(
+                                        Color32::from_rgb(255, 220, 140),
+                                        format!(
+                                            "Агент BlackFox Link запущен через OnePC (PID {pid}, порт {port})"
+                                        ),
+                                    );
+                                    if ui.button("Остановить агент Link").clicked()
+                                        && n.integration.stop_managed_agent()
+                                    {
+                                        let _ = n.audit(
+                                            "Агент BlackFox Link остановлен пользователем из панели OnePC",
+                                        );
+                                        self.status = "Агент BlackFox Link остановлен".into();
+                                    }
+                                }
+                            });
+                        });
+                }
                 incoming(ui, n);
             }
             ui.add_space(6.);

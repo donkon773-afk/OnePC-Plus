@@ -29,6 +29,12 @@ pub struct Settings {
     pub owners: Vec<crate::unified::Owner>,
     pub incoming: Vec<Device>,
     pub outgoing: Vec<Device>,
+    #[serde(default)]
+    pub allow_link_local: bool,
+    #[serde(default)]
+    pub link_allowed_peers: Vec<Key>,
+    #[serde(default)]
+    pub link_install_dir: Option<String>,
 }
 
 fn checked(ok: i32) -> Result<()> {
@@ -38,18 +44,34 @@ fn checked(ok: i32) -> Result<()> {
     Ok(())
 }
 // DPAPI in current-user scope, including the permission records.
-pub(crate) fn protect(mut bytes: Vec<u8>, save: bool) -> Result<Vec<u8>> {
+pub(crate) fn protect(bytes: Vec<u8>, save: bool) -> Result<Vec<u8>> {
+    protect_with_entropy(bytes, None, save)
+}
+
+pub(crate) fn protect_with_entropy(
+    mut bytes: Vec<u8>,
+    entropy: Option<&[u8]>,
+    save: bool,
+) -> Result<Vec<u8>> {
     let input = CRYPT_INTEGER_BLOB {
         cbData: bytes.len().try_into()?,
         pbData: bytes.as_mut_ptr(),
     };
+    let mut entropy_buf = entropy.map(|e| e.to_vec());
+    let entropy_blob = entropy_buf.as_mut().map(|e| CRYPT_INTEGER_BLOB {
+        cbData: e.len().try_into().unwrap_or(0),
+        pbData: e.as_mut_ptr(),
+    });
+    let entropy_ptr = entropy_blob
+        .as_ref()
+        .map_or(null(), |b| b as *const CRYPT_INTEGER_BLOB);
     let mut out = CRYPT_INTEGER_BLOB::default();
     unsafe {
         checked(if save {
             CryptProtectData(
                 &input,
                 null(),
-                null(),
+                entropy_ptr,
                 null(),
                 null(),
                 CRYPTPROTECT_UI_FORBIDDEN,
@@ -59,7 +81,7 @@ pub(crate) fn protect(mut bytes: Vec<u8>, save: bool) -> Result<Vec<u8>> {
             CryptUnprotectData(
                 &input,
                 null_mut(),
-                null(),
+                entropy_ptr,
                 null(),
                 null(),
                 CRYPTPROTECT_UI_FORBIDDEN,
@@ -69,6 +91,15 @@ pub(crate) fn protect(mut bytes: Vec<u8>, save: bool) -> Result<Vec<u8>> {
         let data = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
         LocalFree(out.pbData.cast());
         Ok(data)
+    }
+}
+
+pub(crate) fn is_reparse_point(path: &Path) -> Result<bool> {
+    use std::os::windows::fs::MetadataExt;
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => Ok(meta.file_attributes() & 0x400 != 0),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
     }
 }
 
@@ -127,6 +158,9 @@ impl Settings {
             owners: vec![],
             incoming: vec![],
             outgoing: vec![],
+            allow_link_local: false,
+            link_allowed_peers: vec![],
+            link_install_dir: None,
         };
         data.save(dir)?;
         Ok(data)
