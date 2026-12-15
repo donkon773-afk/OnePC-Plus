@@ -1092,6 +1092,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -1716,6 +1718,7 @@ dependencies = [
  "image",
  "miniz_oxide 0.8.9",
  "native-tls",
+ "raw-window-handle",
  "ring",
  "semver",
  "serde",
@@ -1726,6 +1729,7 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "windows",
+ "windows-core",
  "windows-sys 0.61.2",
 ]
 

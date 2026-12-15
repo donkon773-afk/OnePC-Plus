@@ -147,7 +147,8 @@ impl Decoder {
     }
 }
 pub struct Display {
-    swap: IDXGISwapChain1,
+    swap: Option<IDXGISwapChain1>,
+    staging: Option<ID3D11Texture2D>,
     output: ID3D11Texture2D,
     tear: bool,
     video: Option<(
@@ -200,13 +201,74 @@ impl Display {
             factory.MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER)?;
             let output = swap.GetBuffer(0)?;
             Ok(Self {
-                swap,
+                swap: Some(swap),
+                staging: None,
                 output,
                 size,
                 tear,
                 video: None,
             })
         }
+    }
+    // OnePC uses glow. Keep the normal swap-chain path copy-free; only the
+    // composited desktop needs a bounded readback from the D3D11 output.
+    pub fn embedded(dev: &ID3D11Device, size: (u32, u32)) -> Result<Self> {
+        let mut desc = D3D11_TEXTURE2D_DESC {
+            Width: size.0,
+            Height: size.1,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+            ..Default::default()
+        };
+        let (mut output, mut staging) = (None, None);
+        unsafe {
+            dev.CreateTexture2D(&desc, None, Some(&mut output))?;
+            desc.BindFlags = 0;
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+            dev.CreateTexture2D(&desc, None, Some(&mut staging))?;
+        }
+        Ok(Self {
+            swap: None,
+            staging,
+            output: output.unwrap(),
+            size,
+            tear: false,
+            video: None,
+        })
+    }
+    pub fn image(&self, ctx: &ID3D11DeviceContext) -> Result<crate::egui::ColorImage> {
+        let dst = self.staging.as_ref().context("Ожидалась текстура стола")?;
+        let (w, h) = (self.size.0 as usize, self.size.1 as usize);
+        let mut pixels = Vec::with_capacity(w * h);
+        unsafe {
+            ctx.CopyResource(dst, &self.output);
+            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+            ctx.Map(dst, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+            for y in 0..h {
+                let row = std::slice::from_raw_parts(
+                    map.pData
+                        .cast::<[u8; 4]>()
+                        .byte_add(y * map.RowPitch as usize),
+                    w,
+                );
+                pixels.extend(
+                    row.iter()
+                        .map(|&[b, g, r, _]| crate::Color32::from_rgb(r, g, b)),
+                );
+            }
+            ctx.Unmap(dst, 0);
+        }
+        Ok(crate::egui::ColorImage {
+            size: [w, h],
+            pixels,
+        })
     }
     pub fn upload(&self, ctx: &ID3D11DeviceContext, raw: &[u8]) -> Result<()> {
         ensure!(raw.len() == self.size.0 as usize * self.size.1 as usize * 4);
@@ -298,17 +360,33 @@ impl Display {
     }
     fn present(&self) -> Result<()> {
         unsafe {
-            self.swap
-                .Present(
-                    0,
-                    if self.tear {
-                        DXGI_PRESENT_ALLOW_TEARING
-                    } else {
-                        DXGI_PRESENT(0)
-                    },
-                )
-                .ok()?;
+            let Some(swap) = &self.swap else {
+                return Ok(());
+            };
+            swap.Present(
+                0,
+                if self.tear {
+                    DXGI_PRESENT_ALLOW_TEARING
+                } else {
+                    DXGI_PRESENT(0)
+                },
+            )
+            .ok()?;
         }
         Ok(())
     }
+}
+
+#[test]
+fn embedded_bgra_readback() -> Result<()> {
+    let (dev, ctx) = crate::wgc::device()?;
+    let screen = Display::embedded(&dev, (127, 49))?;
+    let mut bytes = [13, 27, 41, 0].repeat(127 * 49);
+    bytes[127 * 4] = 99;
+    screen.upload(&ctx, &bytes)?;
+    let image = screen.image(&ctx)?;
+    assert_eq!(image.size, [127, 49]);
+    assert_eq!(image.pixels[0], crate::Color32::from_rgb(41, 27, 13));
+    assert_eq!(image.pixels[127], crate::Color32::from_rgb(41, 27, 99));
+    Ok(())
 }

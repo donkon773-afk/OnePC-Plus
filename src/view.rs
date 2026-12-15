@@ -107,6 +107,7 @@ pub struct Viewer {
     exe: String,
     options: Options,
     native: bool,
+    embedded: bool,
     tcp: bool,
     shortcut: Shortcut,
     state: Arc<Mutex<State>>,
@@ -188,6 +189,50 @@ enum Task {
     Control(Window),
 }
 impl Viewer {
+    pub fn embedded(n: Arc<Node>, p: Peer, w: Window, ctx: egui::Context) -> Self {
+        let mut view = Self {
+            embedded: true,
+            peer: Some(p),
+            ..Default::default()
+        };
+        view.start(n, p, Task::Control(w), ctx);
+        view
+    }
+    pub fn blur(&mut self) {
+        self.state.lock().unwrap().unfocus()
+    }
+    pub fn tile(&mut self, ui: &mut Ui, active: bool) {
+        let mut state = self.state.lock().unwrap();
+        if !active {
+            state.unfocus()
+        }
+        ui.add(egui::Label::new(&state.status).truncate())
+            .on_hover_text(&state.status);
+        if !state.busy {
+            self.texture = None;
+            return;
+        }
+        if let Some(image) = state.latest.take() {
+            if let Some(t) = &mut self.texture {
+                t.set(image, Default::default());
+            } else {
+                self.texture = Some(ui.ctx().load_texture("stream", image, Default::default()))
+            }
+        }
+        if let Some(t) = &self.texture {
+            let size = t.size_vec2();
+            let ratio = ui.available_size() / size;
+            let r = ui.add(
+                egui::Image::new((t.id(), size * ratio.x.min(ratio.y).max(0.01)))
+                    .sense(egui::Sense::click_and_drag()),
+            );
+            if active {
+                ui.input(|i| state.inputs(&r, i, false))
+            }
+        } else {
+            ui.spinner();
+        }
+    }
     pub fn typing(&self) -> bool {
         self.state.lock().unwrap().active
     }
@@ -206,7 +251,8 @@ impl Viewer {
     fn start(&mut self, n: Arc<Node>, p: Peer, task: Task, ctx: egui::Context) {
         self.stop();
         let mut options = self.options;
-        let native = self.native && !options.game;
+        let embedded = self.embedded;
+        let native = embedded || self.native && !options.game;
         let udp = !self.tcp;
         if !native && !matches!(&task, Task::Desktop(_)) {
             options.hardware &= pool::binary("ffmpeg.exe").is_ok();
@@ -237,7 +283,16 @@ impl Viewer {
                     }
                     ensure!(!shared.lock().unwrap().stop);
                     shared.lock().unwrap().remote_desktop = target.is_desktop();
-                    video::client::run(&n.id, c, &target, o, udp, false, |text| {
+                    let mut publish = |image| {
+                        shared.lock().unwrap().latest = Some(image);
+                        ctx.request_repaint();
+                    };
+                    let output = if embedded {
+                        video::client::Output::Embedded(&mut publish)
+                    } else {
+                        video::client::Output::Native
+                    };
+                    video::client::run(&n.id, c, &target, o, udp, output, |text| {
                         let mut s = shared.lock().unwrap();
                         if s.status != text {
                             s.status = text.into();
@@ -833,5 +888,41 @@ fn raw_keys() {
     assert_eq!(
         state.events,
         [key(9, true), key(38, true), Input::Text("ф".into())]
+    );
+}
+
+#[test]
+fn embedded_input_is_scoped_to_the_active_window() {
+    let mut left = Viewer::default();
+    let mut right = Viewer::default();
+    for view in [&left, &right] {
+        let mut s = view.state.lock().unwrap();
+        s.busy = true;
+        s.active = true;
+        s.latest = Some(egui::ColorImage::new([16, 9], Color32::WHITE));
+    }
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        events: vec![egui::Event::Text("тест".into())],
+        ..Default::default()
+    };
+    let _ = ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.columns(2, |cols| {
+                left.tile(&mut cols[0], false);
+                right.tile(&mut cols[1], true);
+            });
+        });
+    });
+    assert!(!left.typing() && right.typing());
+    assert_eq!(left.state.lock().unwrap().events, [Input::ReleaseAll]);
+    assert_eq!(
+        right.state.lock().unwrap().events,
+        [Input::Text("тест".into())]
+    );
+    right.blur();
+    assert_eq!(
+        right.state.lock().unwrap().events.last(),
+        Some(&Input::ReleaseAll)
     );
 }
