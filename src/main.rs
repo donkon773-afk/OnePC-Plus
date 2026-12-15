@@ -23,6 +23,7 @@ mod tests;
 mod tree;
 mod unified;
 mod update;
+mod video;
 mod view;
 mod wgc;
 mod wire;

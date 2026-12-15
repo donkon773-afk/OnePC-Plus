@@ -15,6 +15,25 @@ use windows::{
 };
 use windows_sys::Win32::{Foundation::POINT, Graphics::Gdi::ClientToScreen};
 const FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+// SystemRelativeTime is a QPC timestamp in 100 ns units.
+fn age(t: i64) -> u64 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn QueryPerformanceCounter(v: *mut i64) -> i32;
+        fn QueryPerformanceFrequency(v: *mut i64) -> i32;
+    }
+    let (mut now, mut hz) = (0, 0);
+    unsafe {
+        if QueryPerformanceFrequency(&mut hz) == 0
+            || hz <= 0
+            || QueryPerformanceCounter(&mut now) == 0
+            || t <= 0
+        {
+            return 0;
+        }
+    }
+    ((now as i128 * 1_000_000 / hz as i128) - (t as i128 / 10)).clamp(0, 1_000_000) as u64
+}
 struct Apartment;
 impl Drop for Apartment {
     fn drop(&mut self) {
@@ -46,6 +65,7 @@ pub struct Source {
     ctx: ID3D11DeviceContext,
     size: SizeInt32,
     staging: Option<ID3D11Texture2D>,
+    pub age_us: u64,
     _apt: Apartment,
 }
 impl Drop for Source {
@@ -68,7 +88,12 @@ impl Source {
             );
             RoInitialize(RO_INIT_MULTITHREADED).context("RoInitialize")?;
             let apt = Apartment;
-            ensure!(GraphicsCaptureSession::IsSupported().context("IsSupported")?);
+            let supported=GraphicsCaptureSession::IsSupported().map_err(|e|{
+                if e.code().0 as u32==0x80070424{
+                    anyhow::anyhow!("IsSupported: Windows не нашла службу захвата (0x80070424). Проверьте CaptureService текущего сеанса")
+                }else{anyhow::anyhow!("IsSupported: {e}")}
+            })?;
+            ensure!(supported, "WGC не поддерживается на этом рабочем столе");
             let (dev, ctx) = device()?;
             let rt: IDirect3DDevice =
                 CreateDirect3D11DeviceFromDXGIDevice(&dev.cast::<IDXGIDevice>()?)?.cast()?;
@@ -81,6 +106,7 @@ impl Source {
             let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&rt, FORMAT, 2, size)?;
             let session = pool.CreateCaptureSession(&item)?;
             let _ = session.SetIsCursorCaptureEnabled(false);
+            let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: 0 });
             session.StartCapture().context("StartCapture")?;
             Ok(Self {
                 session,
@@ -90,16 +116,37 @@ impl Source {
                 ctx,
                 size,
                 staging: None,
+                age_us: 0,
                 _apt: apt,
             })
         }
     }
+    pub fn device(&self) -> &ID3D11Device {
+        &self.dev
+    }
+    pub fn copy(&mut self, w: &Window, dst: &ID3D11Texture2D) -> Result<bool> {
+        Ok(self.read(w, Some(dst))?.is_some())
+    }
     pub fn next(&mut self, w: &Window) -> Result<Option<Vec<u8>>> {
-        let frame = match self.pool.TryGetNextFrame() {
+        self.read(w, None)
+    }
+    fn read(&mut self, w: &Window, gpu: Option<&ID3D11Texture2D>) -> Result<Option<Vec<u8>>> {
+        let mut frame = match self.pool.TryGetNextFrame() {
             Ok(f) => f,
             Err(e) if e.code().0 == 0 => return Ok(None),
             Err(e) => return Err(e.into()),
         };
+        // Drop a queued old surface before encoding, never a submitted P-frame.
+        if gpu.is_some()
+            && let Ok(newer) = self.pool.TryGetNextFrame()
+        {
+            frame.Close()?;
+            frame = newer;
+        }
+        self.age_us = frame
+            .SystemRelativeTime()
+            .map(|t| age(t.Duration))
+            .unwrap_or_default();
         let size = frame.ContentSize()?;
         valid(size)?;
         if size != self.size {
@@ -132,6 +179,27 @@ impl Source {
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             tex.GetDesc(&mut desc);
             ensure!(desc.Width == size.Width as u32 && desc.Height == size.Height as u32);
+            if let Some(dst) = gpu {
+                let mut target = D3D11_TEXTURE2D_DESC::default();
+                dst.GetDesc(&mut target);
+                if target.Width != width.next_multiple_of(2) as u32
+                    || target.Height != height.next_multiple_of(2) as u32
+                {
+                    return Ok(None);
+                }
+                let region = D3D11_BOX {
+                    left: x as u32,
+                    top: y as u32,
+                    front: 0,
+                    right: x as u32 + width as u32,
+                    bottom: y as u32 + height as u32,
+                    back: 1,
+                };
+                self.ctx
+                    .CopySubresourceRegion(dst, 0, 0, 0, 0, &tex, 0, Some(&region));
+                frame.Close()?;
+                return Ok(Some(Vec::new()));
+            }
             if self.staging.is_none() {
                 desc.Usage = D3D11_USAGE_STAGING;
                 desc.BindFlags = 0;

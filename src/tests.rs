@@ -107,10 +107,29 @@ fn loopback() -> Result<()> {
     assert!(a.call(pb, Request::Programs, "").is_err());
     assert!(a.call(pb, Request::Windows, "").is_err());
     assert!(a.call(pb, Request::VideoTools, "").is_err());
+    assert!(a.call(pb, Request::Monitors, "").is_err());
     b.revoke(a.id.key());
     for n in [&b, &c] {
         approve(&a, n, peer(n), Request::Pair, "", Some(Access::Full))?;
     }
+    assert!(a.call(pb, Request::Monitors, "").is_err());
+    let fake = crate::video::desktop::Monitor {
+        name: "invalid".into(),
+        left: 0,
+        top: 0,
+        width: 1920,
+        height: 1080,
+    };
+    let stream = Request::Stream(
+        crate::video::Target::Desktop(fake),
+        crate::capture::Options {
+            full: true,
+            ..Default::default()
+        },
+        true,
+    );
+    assert!(a.call(pb, stream, "").is_err());
+    assert!(b.prompts.lock().unwrap().is_empty());
     let denied = approve(&a, &b, pb, Request::Windows, "", None).unwrap_err();
     assert!(denied.to_string().contains("Отклонено"));
     let invalid = Request::Control(

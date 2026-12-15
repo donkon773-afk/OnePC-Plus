@@ -38,6 +38,8 @@ pub enum Request {
     Run(String, Vec<String>),
     Stop(Process),
     Compute(Job, u64),
+    Monitors,
+    Stream(crate::video::Target, crate::capture::Options, bool),
 }
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 pub enum Job {
@@ -59,6 +61,7 @@ pub enum Reply {
     Alive,
     Ready,
     Error(String),
+    Monitors(Vec<crate::video::desktop::Monitor>),
 }
 pub fn checked(input: &str) -> Result<PathBuf> {
     let bytes = input.as_bytes();

@@ -86,6 +86,8 @@ impl Reader {
 #[derive(Default)]
 struct State {
     list: Vec<Window>,
+    monitors: Vec<video::desktop::Monitor>,
+    remote_desktop: bool,
     latest: Option<egui::ColorImage>,
     status: String,
     busy: bool,
@@ -104,11 +106,84 @@ pub struct Viewer {
     peer: Option<Peer>,
     exe: String,
     options: Options,
+    native: bool,
+    tcp: bool,
+    shortcut: Shortcut,
     state: Arc<Mutex<State>>,
     texture: Option<egui::TextureHandle>,
 }
+#[derive(Default)]
+struct Shortcut {
+    modifiers: [bool; 4],
+    index: usize,
+}
+impl Shortcut {
+    fn ui(&mut self, ui: &mut Ui, events: &mut Vec<Input>) {
+        let mut choices: Vec<(u16, String)> = [
+            (9, "Tab"),
+            (27, "Esc"),
+            (13, "Enter"),
+            (32, "Пробел"),
+            (46, "Del"),
+            (45, "Ins"),
+            (8, "Backspace"),
+            (37, "←"),
+            (38, "↑"),
+            (39, "→"),
+            (40, "↓"),
+            (36, "Home"),
+            (35, "End"),
+            (33, "PgUp"),
+            (34, "PgDn"),
+            (44, "PrtSc"),
+            (19, "Pause"),
+            (93, "Меню"),
+        ]
+        .into_iter()
+        .map(|(vk, s)| (vk, s.into()))
+        .collect();
+        choices.extend((1..=24).map(|n| (111 + n, format!("F{n}"))));
+        choices.extend(
+            (b'A'..=b'Z')
+                .chain(b'0'..=b'9')
+                .map(|x| (x as u16, (x as char).to_string())),
+        );
+        ui.horizontal_wrapped(|ui| {
+            for (flag, name) in self
+                .modifiers
+                .iter_mut()
+                .zip(["Ctrl", "Alt", "Shift", "Win"])
+            {
+                ui.checkbox(flag, name);
+            }
+            egui::ComboBox::from_id_salt("desktop shortcut")
+                .selected_text(&choices[self.index].1)
+                .show_ui(ui, |ui| {
+                    for (i, (_, name)) in choices.iter().enumerate() {
+                        ui.selectable_value(&mut self.index, i, name);
+                    }
+                });
+            if ui
+                .add_enabled(events.is_empty(), egui::Button::new("Отправить сочетание"))
+                .clicked()
+            {
+                events.push(Input::ReleaseAll);
+                let keys: Vec<_> = [17, 18, 16, 91]
+                    .into_iter()
+                    .zip(self.modifiers)
+                    .filter_map(|(k, on)| on.then_some(k))
+                    .chain([choices[self.index].0])
+                    .collect();
+                events.extend(keys.iter().map(|&vk| key(vk, true)));
+                events.extend(keys.iter().rev().map(|&vk| key(vk, false)));
+            }
+        });
+    }
+}
 enum Task {
     List,
+    Monitors,
+    Desktop(video::desktop::Monitor),
     Start(String),
     Control(Window),
 }
@@ -131,7 +206,11 @@ impl Viewer {
     fn start(&mut self, n: Arc<Node>, p: Peer, task: Task, ctx: egui::Context) {
         self.stop();
         let mut options = self.options;
-        options.hardware &= pool::binary("ffmpeg.exe").is_ok();
+        let native = self.native && !options.game;
+        let udp = !self.tcp;
+        if !native && !matches!(&task, Task::Desktop(_)) {
+            options.hardware &= pool::binary("ffmpeg.exe").is_ok();
+        }
         let shared = self.state.clone();
         {
             let mut s = shared.lock().unwrap();
@@ -140,7 +219,47 @@ impl Viewer {
         }
         thread::spawn(move || {
             let result = (|| -> Result<()> {
+                let connect = |target: video::Target, mut o: Options| -> Result<()> {
+                    ensure!(!shared.lock().unwrap().stop);
+                    o.hardware = true;
+                    o.game = false;
+                    if target.is_desktop() {
+                        o.full = true;
+                        o.print = false;
+                    }
+                    n.audit(&format!("Видеосеанс · {} · {}", p.addr, target.label()))?;
+                    let mut c = n.id.connect(p.addr, p.key)?;
+                    c.put(&Request::Stream(target.clone(), o, udp))?;
+                    match c.get::<Reply>(4096)? {
+                        Reply::Ready => (),
+                        Reply::Error(e) => bail!("{e}"),
+                        _ => bail!("Нет разрешения"),
+                    }
+                    ensure!(!shared.lock().unwrap().stop);
+                    shared.lock().unwrap().remote_desktop = target.is_desktop();
+                    video::client::run(&n.id, c, &target, o, udp, false, |text| {
+                        let mut s = shared.lock().unwrap();
+                        if s.status != text {
+                            s.status = text.into();
+                            ctx.request_repaint();
+                        }
+                        if s.stop || n.stopped() {
+                            None
+                        } else {
+                            Some(std::mem::take(&mut s.events))
+                        }
+                    })?;
+                    Ok(())
+                };
                 let w = match task {
+                    Task::Monitors => {
+                        let Reply::Monitors(list) = n.call(p, Request::Monitors, "")? else {
+                            bail!("Нет списка мониторов")
+                        };
+                        shared.lock().unwrap().monitors = list;
+                        return Ok(());
+                    }
+                    Task::Desktop(m) => return connect(video::Target::Desktop(m), options),
                     Task::List => {
                         let Reply::Windows(list) = n.call(p, Request::Windows, "")? else {
                             bail!("Нет списка")
@@ -165,6 +284,9 @@ impl Viewer {
                     }
                 };
                 ensure!(!shared.lock().unwrap().stop);
+                if native {
+                    return connect(video::Target::Window(w), options);
+                }
                 n.audit(&format!("Управление · {} · PID {}", p.addr, w.pid))?;
                 let mut c = n.id.connect(p.addr, p.key)?;
                 c.put(&Request::Control(w, options))?;
@@ -293,6 +415,9 @@ impl Viewer {
             s.active = false;
             s.latest = None;
             s.status = match result {
+                Ok(()) if !s.monitors.is_empty() => {
+                    format!("Доступно мониторов · {}", s.monitors.len())
+                }
                 Ok(()) => format!("Доступных окон · {}", s.list.len()),
                 Err(e) => format!("Сеанс завершён · {e:#}"),
             };
@@ -315,6 +440,10 @@ impl Viewer {
                 drop(state);
                 self.stop();
                 return;
+            }
+            if state.remote_desktop {
+                ui.label("Для сочетаний, которые перехватывает Windows или окно просмотра");
+                self.shortcut.ui(ui, &mut state.events);
             }
             if state.record.is_some() {
                 ui.label("Идёт запись CSV в профиль…");
@@ -347,6 +476,10 @@ impl Viewer {
                 for peer in peers {
                     ui.selectable_value(&mut self.peer, Some(*peer), peer.addr.to_string());
                 }
+                if ui.button("Весь рабочий стол · выбрать монитор").clicked()
+                {
+                    task = Some(Task::Monitors);
+                }
                 if ui.button("Получить список окон").clicked() {
                     task = Some(Task::List)
                 }
@@ -357,9 +490,35 @@ impl Viewer {
                 return;
             }
             ui.checkbox(
-                &mut self.options.hardware,
-                "NVENC H.264 · нужен FFmpeg на обоих ПК",
+                &mut self.tcp,
+                "Только TCP для окна D3D11 (по умолчанию UDP с резервом TCP)",
             );
+            for monitor in &state.monitors {
+                if ui
+                    .button(format!("Открыть · {}", monitor.label()))
+                    .clicked()
+                {
+                    task = Some(Task::Desktop(monitor.clone()));
+                }
+            }
+            ui.label("Весь монитор · системный ввод и обмен текстом по разрешению. F8 — сменить ПК, F11 — весь экран, F12 — выход.");
+            ui.label(
+                "F6 — отправить буфер, F7 — получить. В едином режиме F9 — Win, F10 — Alt+Tab.",
+            );
+            ui.separator();
+            ui.checkbox(
+                &mut self.native,
+                "Окно D3D11 · NVENC и аппаратное декодирование",
+            );
+            if !self.native || self.options.game {
+                ui.checkbox(
+                    &mut self.options.hardware,
+                    "NVENC H.264 через FFmpeg на обоих ПК",
+                );
+            }
+            if self.options.game {
+                ui.label("Игровой режим использует встроенный просмотр.");
+            }
             ui.horizontal_wrapped(|ui| {
                 for fps in [30, 60, 120, 144] {
                     ui.radio_value(&mut self.options.fps, fps, format!("{fps} кадр/с"));

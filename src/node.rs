@@ -314,6 +314,9 @@ impl Node {
             Request::Control(w, o) => {
                 format!("Управление окном PID {} · системный ввод {}", w.pid, o.full)
             }
+            Request::Stream(t, o, _) => {
+                format!("Видеосеанс · {} · системный ввод {}", t.label(), o.full)
+            }
             Request::Batch(_) => "Очередь расчётов".into(),
             Request::Console(exe, args) => format!("Console({exe:?}, {} арг.)", args.len()),
             Request::Run(exe, args) => format!("Run({exe:?}, {} арг.)", args.len()),
@@ -349,6 +352,10 @@ impl Node {
                 }
             ),
             Request::Unified => "Первое включение единого компьютера. Разрешить этому ПК задать пароль пары? С этим паролем будут доступны обмен текстом, передача новых файлов в Inbox, создание папок и список окон без отдельных запросов.".into(),
+            Request::Monitors => "Показать список мониторов без доступа к изображению".into(),
+            Request::Stream(t,o,_) => format!("ОТДЕЛЬНОЕ РАЗРЕШЕНИЕ · {} · {} · остановка Ctrl+Alt+F10{}",
+                t.label(), if o.full {"ПОЛНОЕ УПРАВЛЕНИЕ · SendInput, мышь и клавиатура"}else{"мягкое управление"},
+                if t.is_desktop(){" · весь монитор и обмен текстом буфера в обе стороны по команде. В едином режиме доступны системные сочетания."}else{""}),
             Request::Windows => "Показать список заголовков доступных окон (без управления)".into(),
             Request::Batch(plan) => format!(
                 "Разрешить обработку очереди до отключения? Только доверенные данные и программы.\n{plan:?}"
@@ -467,6 +474,35 @@ impl Node {
                 Request::VideoTools => {
                     crate::pool::tools()?;
                     return Ok(Reply::Ready);
+                }
+                Request::Monitors | Request::Stream(..) => {
+                    use crate::video;
+                    ensure!(
+                        access() == Some(Access::Control),
+                        "Управление окнами не разрешено"
+                    );
+                    ensure!(crate::capture::unlocked(), "Рабочий стол заблокирован");
+                    if let Request::Stream(t, o, _) = &r {
+                        t.validate(*o)?;
+                    }
+                    let mode = self.mode.permit(key, &Request::Windows);
+                    if matches!(r, Request::Stream(..)) || mode.is_none() {
+                        self.ask(key, addr.to_string(), &r)?;
+                    }
+                    let authorized = || {
+                        check()?;
+                        ensure!(access() == Some(Access::Control));
+                        if let Some(flag) = &mode {
+                            ensure!(flag.load(Ordering::Acquire), "Единый компьютер выключен");
+                        }
+                        Ok(())
+                    };
+                    authorized()?;
+                    if let Request::Stream(t, o, udp) = r {
+                        self.audit(&format!("{label} · разрешено · {}", t.label()))?;
+                        return video::serve(&self.id, c, t, o, udp, mode.is_some(), authorized);
+                    }
+                    return Ok(Reply::Monitors(video::desktop::list()?));
                 }
                 Request::Control(..) | Request::Windows | Request::Batch(_) => {
                     if let Request::Control(w, _) = &r {
