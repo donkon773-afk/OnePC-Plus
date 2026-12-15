@@ -38,6 +38,13 @@ pub enum Request {
     Run(String, Vec<String>),
     Stop(Process),
     Compute(Job, u64),
+    // Хранилище по содержимому (cas.rs, cas_net.rs). Только в конец enum.
+    CasPublish(String),
+    CasHave(Vec<String>),
+    CasGet(String),
+    CasPut(String, u64),
+    CasFetch(crate::node::Peer, Vec<String>),
+    CasAssemble(crate::cas::Manifest, String),
 }
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 pub enum Job {
@@ -59,6 +66,9 @@ pub enum Reply {
     Alive,
     Ready,
     Error(String),
+    // Только в конец enum.
+    Manifest(crate::cas::Manifest),
+    Missing(Vec<String>),
 }
 pub fn checked(input: &str) -> Result<PathBuf> {
     let bytes = input.as_bytes();

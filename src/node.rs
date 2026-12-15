@@ -317,7 +317,7 @@ impl Node {
             Request::Batch(_) => "Очередь расчётов".into(),
             Request::Console(exe, args) => format!("Console({exe:?}, {} арг.)", args.len()),
             Request::Run(exe, args) => format!("Run({exe:?}, {} арг.)", args.len()),
-            _ => format!("{r:?}"),
+            _ => crate::cas_net::describe(r).unwrap_or_else(|| format!("{r:?}")),
         }
     }
     pub(crate) fn ask(&self, key: Key, source: String, r: &Request) -> Result<Access> {
@@ -545,6 +545,10 @@ impl Node {
                     thread::sleep(Duration::from_millis(40));
                 }
             }
+            let r = match crate::cas_net::serve(self, c, r, &check, session.is_some(), key, addr)? {
+                Ok(reply) => return Ok(reply),
+                Err(r) => r,
+            };
             if session.is_none()
                 && matches!(
                     r,

@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 mod actions;
 mod capture;
+mod cas;
+mod cas_net;
 mod codec;
 mod dashboard;
 mod desktop;
