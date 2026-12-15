@@ -117,7 +117,13 @@ impl Mode {
     pub fn permit(&self, key: Key, r: &Request) -> Option<Arc<AtomicBool>> {
         if !matches!(
             r,
-            Request::Windows | Request::MakeDir(_) | Request::Inbox(..)
+            Request::Windows
+                | Request::MakeDir(_)
+                | Request::Inbox(..)
+                | Request::AgentShell { .. }
+                | Request::AgentWriteFile { .. }
+                | Request::AgentEditFile { .. }
+                | Request::AgentRollback { .. }
         ) {
             return None;
         }
@@ -276,7 +282,12 @@ impl Node {
         self.exchange(c, false);
         Ok(Reply::Ready)
     }
-    fn start_mode(self: &Arc<Self>, p: Peer, password: String, new: String) -> Result<()> {
+    pub(crate) fn start_mode(
+        self: &Arc<Self>,
+        p: Peer,
+        password: String,
+        new: String,
+    ) -> Result<()> {
         let _lock = self
             .mode
             .connecting

@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 mod actions;
+mod agent;
 // Модули этапа 6 (голос/вложения) пока не подключены к GUI — GUI делает отдельная часть.
 #[allow(dead_code)]
 mod attach;
@@ -76,6 +77,7 @@ enum Event {
 type Message = anyhow::Result<Event>;
 struct App {
     mode_ui: unified::Panel,
+    ai_ui: agent::ui::ProfilesPanel,
     first_frame: bool,
     desk: desktop::Desktop,
     interfaces: Vec<(std::net::Ipv4Addr, u8)>,
@@ -115,6 +117,7 @@ impl App {
         let (tx, rx) = mpsc::channel();
         Self {
             mode_ui: Default::default(),
+            ai_ui: Default::default(),
             first_frame: true,
             desk: Default::default(),
             interfaces: interfaces(),
@@ -540,6 +543,7 @@ impl App {
             if !self.busy
                 && !n.mode.busy()
                 && !n.integration.has_any_active_workload()
+                && !n.agent.is_active()
                 && !self.desk.active
                 && n.prompts.lock().unwrap().is_empty()
                 && let Some(pkg) = n.take_update()
@@ -631,6 +635,26 @@ impl App {
                             });
                         });
                 }
+                if let Some(agent_label) = n.agent.active_summary() {
+                    ui.add_space(4.);
+                    egui::Frame::group(ui.style())
+                        .fill(Color32::from_rgb(18, 62, 74))
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.colored_label(
+                                    Color32::from_rgb(130, 235, 255),
+                                    format!(
+                                        "● Действует агент OnePC: {agent_label} · горячая клавиша Ctrl+Alt+F8"
+                                    ),
+                                );
+                                if ui.button("Стоп").clicked() {
+                                    n.agent.stop_all();
+                                    let _ = n.audit("Агент остановлен пользователем с плашки OnePC");
+                                    self.status = "Агент остановлен".into();
+                                }
+                            });
+                        });
+                }
                 incoming(ui, n);
             }
             ui.add_space(6.);
@@ -652,6 +676,7 @@ impl App {
                         "Файлы",
                         "Процессы",
                         "Вычисления",
+                        "Нейросети",
                         "Журнал",
                     ]
                     .iter()
@@ -756,6 +781,7 @@ impl App {
                 }
             }
             4 => self.tasks(ui),
+            5 => self.ai_ui.render(ui, n),
             _ => {
                 ui.heading("Журнал · время Unix");
                 for line in n.events.lock().unwrap().iter() {
