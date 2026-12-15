@@ -53,6 +53,40 @@ pub enum Request {
     // Этап 3: видео и весь стол.
     Monitors,
     Stream(crate::video::Target, crate::capture::Options, bool),
+    // Этап 5: протокол агента (строго в конец enum).
+    AgentShell {
+        shell: String,
+        command: String,
+        cwd: Option<String>,
+        timeout_sec: u32,
+    },
+    AgentWriteFile {
+        path: String,
+        content: Vec<u8>,
+        overwrite: bool,
+        backup_id: Option<String>,
+    },
+    AgentEditFile {
+        path: String,
+        old_text: String,
+        new_text: String,
+        replace_all: bool,
+        backup_id: Option<String>,
+    },
+    AgentSearch {
+        path: String,
+        pattern: String,
+        name_glob: Option<String>,
+        max_results: u32,
+    },
+    AgentRollback {
+        backup_id: String,
+    },
+    AgentActivity {
+        active: bool,
+        label: String,
+        ttl_sec: u32,
+    },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -123,6 +157,20 @@ pub enum Reply {
     Missing(Vec<String>),
     LinkInfo(LinkRemoteState),
     Monitors(Vec<crate::video::desktop::Monitor>),
+    // Этап 5: ответы агента (строго в конец enum).
+    AgentShellResult {
+        exit_code: i32,
+        stdout: String,
+        stderr: String,
+        timed_out: bool,
+        stopped: bool,
+    },
+    AgentFileEdited {
+        path: String,
+        diff: String,
+        backup: String,
+    },
+    AgentSearchHits(Vec<String>),
 }
 pub fn checked(input: &str) -> Result<PathBuf> {
     let bytes = input.as_bytes();

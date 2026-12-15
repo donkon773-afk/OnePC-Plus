@@ -38,6 +38,7 @@ pub struct Prompt {
 pub struct Node {
     pub updates: crate::update::Updates,
     pub integration: crate::integration::Integration,
+    pub agent: crate::agent::AgentNodeState,
     pub selected_ip: Option<std::net::Ipv4Addr>,
     pub id: Identity,
     recent: Mutex<HashMap<Key, Instant>>,
@@ -125,6 +126,7 @@ impl Node {
         let node = Arc::new(Self {
             updates: crate::update::Updates::new(profile, &settings)?,
             integration: crate::integration::Integration::new()?,
+            agent: crate::agent::AgentNodeState::default(),
             selected_ip: selected,
             recent: Mutex::default(),
             id: Identity::load(addr, nets, &settings),
@@ -198,6 +200,7 @@ impl Node {
         // Serialize against persistence. A late approval must not restore access.
         let _settings = self.settings.lock().unwrap();
         self.mode.stop(None);
+        self.agent.stop_all();
         self.stopped.store(true, Ordering::Release);
         self.integration.shutdown();
         self.grants.lock().unwrap().clear();
@@ -295,6 +298,7 @@ impl Node {
             .cancel_jobs_for_device(key, "trust_revoked");
         self.integration.set_workload(key, None);
         self.integration.remotes.lock().unwrap().remove(&key);
+        self.agent.clear_remote_activity(key);
         self.prompts.lock().unwrap().retain(|q| q.key != key);
         let log = self.audit(&format!("Отзыв {}", code(&key)));
         update
@@ -357,6 +361,21 @@ impl Node {
                 format!("LinkDeploy({}, {})", spec.action, spec.channel)
             }
             Request::LinkActivity(n) => format!("LinkActivity(active={})", n.active),
+            Request::AgentShell { shell, command, .. } => format!(
+                "AgentShell({shell}, {:?})",
+                command.chars().take(80).collect::<String>()
+            ),
+            Request::AgentWriteFile { path, content, .. } => {
+                format!("AgentWriteFile({path:?}, {} байт)", content.len())
+            }
+            Request::AgentEditFile { path, .. } => format!("AgentEditFile({path:?})"),
+            Request::AgentSearch { path, pattern, .. } => {
+                format!("AgentSearch({path:?}, {pattern:?})")
+            }
+            Request::AgentRollback { backup_id } => format!("AgentRollback({backup_id})"),
+            Request::AgentActivity { active, label, .. } => {
+                format!("AgentActivity(active={active}, {label:?})")
+            }
             _ => crate::cas_net::describe(r).unwrap_or_else(|| format!("{r:?}")),
         }
     }
@@ -637,6 +656,10 @@ impl Node {
                 Ok(reply) => return Ok(reply),
                 Err(r) => r,
             };
+            let r = match crate::agent::tools::serve_agent_rpc(self, c, r, &check, key, addr)? {
+                Ok(reply) => return Ok(reply),
+                Err(r) => r,
+            };
             if session.is_none()
                 && matches!(
                     r,
@@ -688,6 +711,9 @@ impl Node {
         match r {
             Request::Monitor => c.read_timeout(3)?,
             Request::Console(..) => c.read_timeout(145)?, // 75s approval + 60s execution + pipe drains
+            Request::AgentShell { timeout_sec, .. } => {
+                c.read_timeout(u64::from(timeout_sec.clamp(1, 300)) + 15)?
+            }
             _ => {}
         }
         if matches!(r, Request::Pair) {
@@ -718,6 +744,44 @@ impl Node {
                 get(&mut c)
             }
             (_, other) => Ok(other),
+        }
+    }
+    /// Вариант `call` с мгновенной отменой через `CancelToken` (закрывает сокет при «Стоп»).
+    #[allow(dead_code)]
+    pub fn call_cancellable(
+        &self,
+        p: Peer,
+        r: Request,
+        cancel: Option<&Arc<crate::agent::http::CancelToken>>,
+    ) -> Result<Reply> {
+        if cancel.is_some_and(|c| c.is_stopped()) {
+            bail!("Остановлено пользователем");
+        }
+        self.audit(&format!(
+            "→ {} {} {}",
+            p.addr,
+            code(&p.key),
+            Self::describe(&r)
+        ))?;
+        let mut c = self.id.connect(p.addr, p.key)?;
+        if let Request::AgentShell { timeout_sec, .. } = &r {
+            c.read_timeout(u64::from((*timeout_sec).clamp(1, 300)) + 15)?;
+        }
+        let _guard = cancel.and_then(|tok| {
+            c.opposite()
+                .ok()
+                .map(|ch| tok.register(move || ch.shutdown()))
+        });
+        c.put(&r)?;
+        match c.get(32 * 1024 * 1024) {
+            Ok(Reply::Error(e)) => bail!("{e}"),
+            Ok(v) => Ok(v),
+            Err(e) => {
+                if cancel.is_some_and(|tok| tok.is_stopped()) {
+                    bail!("Остановлено пользователем");
+                }
+                Err(e)
+            }
         }
     }
 }
