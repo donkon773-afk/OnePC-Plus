@@ -20,6 +20,7 @@ mod profile_tests;
 mod programs;
 mod release;
 mod restart;
+mod service;
 #[cfg(test)]
 mod service_model;
 #[cfg(test)]
@@ -759,6 +760,7 @@ impl App {
 }
 fn main() -> eframe::Result {
     release::cli();
+    service::cli();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1080., 740.])

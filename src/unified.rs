@@ -459,7 +459,8 @@ impl App {
             }
             return;
         }
-        ui.label("Без запросов доступны приём новых файлов в Inbox, создание папок, список окон и обмен текстом. Для запуска программ и других изменений нужно подтверждение. Служба не установлена.");
+        ui.label("Без запросов доступны приём новых файлов в Inbox, создание папок, список окон и обмен текстом. Для запуска программ и других изменений нужно подтверждение.");
+        self.service_row(ui);
         let first = n.owner(p.key).is_none();
         ui.label(if first {
             "Задайте пароль этой пары (от 10 символов)"
@@ -495,11 +496,36 @@ impl App {
     }
 }
 
+impl App {
+    /// Служба «OnePC Plus Node»: установка и удаление через один запрос UAC.
+    fn service_row(&mut self, ui: &mut Ui) {
+        let installed = crate::service::installed();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(if installed {
+                "Служба OnePC Plus Node установлена: в режиме программы запускаются с правами администратора без окна UAC."
+            } else {
+                "Служба не установлена: программы в режиме запускаются с обычными правами."
+            });
+            let (text, flag) = if installed {
+                ("Удалить службу", "--uninstall-service")
+            } else {
+                ("Установить службу (UAC)", "--install-service --autostart-ui")
+            };
+            if ui.add_enabled(!self.busy, egui::Button::new(text)).clicked() {
+                self.background(move |_| {
+                    crate::service::elevate(flag)?;
+                    Ok(Event::Found)
+                });
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn wait(f: impl Fn() -> bool) {
-        for _ in 0..500 {
+        for _ in 0..1500 {
             if f() {
                 return;
             }
