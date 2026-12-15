@@ -114,7 +114,7 @@ pub(super) struct Export {
     pub _dir: tempfile::TempDir,
 }
 pub(super) enum ResultData {
-    Roots(Target, Item, Vec<Item>),
+    Roots(u64, Target, Item, Vec<Item>),
     List(Id, u64, Vec<Item>),
     Icons(Vec<(Item, String)>),
     Changed(Option<Undo>, Option<Item>),
@@ -173,6 +173,7 @@ pub(super) struct Workspace {
     pub enumerate: Option<Peer>,
     pub focus_edit: bool,
     pub seen: Vec<Target>,
+    refresh_id: u64,
     profile: PathBuf,
     tasks: Vec<Task>,
     icons_requested: HashSet<Item>,
@@ -202,9 +203,22 @@ fn copy(n: &Node, items: &[Item], folder: &Item, p: &Progress) -> Result<Vec<Ite
     let mut dst = vec![];
     for (k, i) in items.iter().enumerate() {
         let to = i.destination(folder)?;
-        tree::transfer(n,(i.host,i.path.clone()),(to.host,to.path.clone()),i.dir,
-            |j,total,done,size|*p.lock().unwrap()=(k*total+j,items.len()*total,done,size))
-            .with_context(||format!("Не удалось скопировать {}. Готовых объектов верхнего уровня — {k}. Оригиналы сохранены",i.name()))?;
+        let progress = |j, total, done, size| {
+            *p.lock().unwrap() = (k * total + j, items.len() * total, done, size)
+        };
+        tree::transfer(
+            n,
+            (i.host, i.path.clone()),
+            (to.host, to.path.clone()),
+            i.dir,
+            progress,
+        )
+        .with_context(|| {
+            format!(
+                "Не удалось скопировать {}. Уже готово объектов — {k}. Оригиналы сохранены",
+                i.name()
+            )
+        })?;
         dst.push(to)
     }
     Ok(dst)
@@ -540,6 +554,8 @@ impl Workspace {
         }
         if self.refresh {
             self.refresh = false;
+            self.refresh_id += 1;
+            let generation = self.refresh_id;
             self.selection.items.clear();
             self.icons.clear();
             self.icons_requested.clear();
@@ -558,7 +574,7 @@ impl Workspace {
                                 .filter(|i| !i.name().eq_ignore_ascii_case("desktop.ini")),
                         );
                     }
-                    Ok(Data::Roots(host, user, all))
+                    Ok(Data::Roots(generation, host, user, all))
                 })
             }
             let folders = self
@@ -618,7 +634,9 @@ impl Workspace {
                     self.message = format!("{e:#}");
                     self.refresh |= write;
                 }
-                Ok(Data::Roots(host, root, items)) if online.contains(&host) => {
+                Ok(Data::Roots(generation, host, root, items))
+                    if generation == self.refresh_id && online.contains(&host) =>
+                {
                     self.roots.insert(host, root);
                     self.groups.insert(host, items);
                 }
@@ -662,7 +680,6 @@ impl Workspace {
                         }
                         self.remember(undo);
                         self.selection.items.clear();
-                        self.refresh = true;
                     }
                     if let Some(i) = next {
                         self.open(env, 0, i, None)

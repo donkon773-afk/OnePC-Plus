@@ -450,6 +450,16 @@ impl Workspace {
                 }
                 Dialog::Confirm(action) => {
                     ui.heading("Подтверждение");
+                    if let Change::Open(item)=action{
+                        ui.strong(env.label(item.host));
+                        if item.host.is_some(){
+                            ui.label("Окно откроется на выбранном ПК. Для показа здесь выберите его через «Окна ПК».");
+                        }
+                        if item.path.to_lowercase().ends_with(".exe") && let Some(h)=env.hosts.iter().find(|h|h.id==item.host){
+                            let rating=h.profile.score(h.load,h.free).map_or_else(||"батарея или полноэкранная игра".into(),|v|format!("оценка {v:.2}"));
+                            ui.label(format!("Профиль узла · {rating} · CPU {:.0}% · свободно {:.1} ГиБ",h.load,h.free));
+                        }
+                    }
                     egui::ScrollArea::vertical()
                         .max_height(220.)
                         .show(ui, |ui| {

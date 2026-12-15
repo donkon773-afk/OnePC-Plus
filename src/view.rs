@@ -890,3 +890,39 @@ fn raw_keys() {
         [key(9, true), key(38, true), Input::Text("ф".into())]
     );
 }
+
+#[test]
+fn embedded_input_is_scoped_to_the_active_window() {
+    let mut left = Viewer::default();
+    let mut right = Viewer::default();
+    for view in [&left, &right] {
+        let mut s = view.state.lock().unwrap();
+        s.busy = true;
+        s.active = true;
+        s.latest = Some(egui::ColorImage::new([16, 9], Color32::WHITE));
+    }
+    let ctx = egui::Context::default();
+    let raw = egui::RawInput {
+        events: vec![egui::Event::Text("тест".into())],
+        ..Default::default()
+    };
+    let _ = ctx.run(raw, |ctx| {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.columns(2, |cols| {
+                left.tile(&mut cols[0], false);
+                right.tile(&mut cols[1], true);
+            });
+        });
+    });
+    assert!(!left.typing() && right.typing());
+    assert_eq!(left.state.lock().unwrap().events, [Input::ReleaseAll]);
+    assert_eq!(
+        right.state.lock().unwrap().events,
+        [Input::Text("тест".into())]
+    );
+    right.blur();
+    assert_eq!(
+        right.state.lock().unwrap().events.last(),
+        Some(&Input::ReleaseAll)
+    );
+}

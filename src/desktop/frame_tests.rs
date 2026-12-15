@@ -313,3 +313,60 @@ fn remote_access_and_files() -> Result<()> {
     b.shutdown();
     Ok(())
 }
+
+#[test]
+fn open_uses_profile_and_keeps_machine_identity() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let n = Node::start("127.0.0.1:0".parse()?, dir.path())?;
+    let peer = Peer {
+        addr: "127.0.0.1:45001".parse()?,
+        key: [1; 32],
+    };
+    let mut hosts = [
+        Host::new(None, &Stats::default()),
+        Host::new(Some(peer), &Stats::default()),
+    ];
+    hosts[0].load = 90.;
+    hosts[1].load = 5.;
+    let data = HashMap::from([(
+        Some(peer),
+        Snapshot {
+            programs: vec![("Editor".into(), r"D:\Apps\Editor.exe".into())],
+            ..Default::default()
+        },
+    )]);
+    let item = Item {
+        host: None,
+        path: r"C:\Editor.exe".into(),
+        dir: false,
+    };
+    let mut remote = item.clone();
+    remote.host = Some(peer);
+    assert_ne!(remote.key(), item.key());
+    let stable = remote.key();
+    remote.host.as_mut().unwrap().addr.set_port(45002);
+    assert_eq!(remote.key(), stable);
+    let ctx = egui::Context::default();
+    let route = |hosts: &[Host], wanted| {
+        let env = Env {
+            node: &n,
+            ctx: &ctx,
+            hosts,
+            data: &data,
+        };
+        let mut ws = Workspace::default();
+        ws.open(&env, 0, item.clone(), wanted);
+        let Some(Dialog::Confirm(Change::Open(chosen))) = ws.dialog else {
+            panic!("Нет подтверждения")
+        };
+        chosen
+    };
+    let picked = route(&hosts, None);
+    assert_eq!(picked.host, Some(peer));
+    assert_eq!(picked.path, r"D:\Apps\Editor.exe");
+    assert_eq!(route(&hosts, Some(None)), item);
+    hosts[1].profile.fullscreen_game = true;
+    assert_eq!(route(&hosts, None), item);
+    n.shutdown();
+    Ok(())
+}

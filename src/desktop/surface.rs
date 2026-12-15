@@ -494,11 +494,14 @@ impl Workspace {
             }
         });
         ui.horizontal(|ui| {
-            ui.add(
+            let filter = ui.add(
                 egui::TextEdit::singleline(&mut f.filter)
                     .hint_text("Найти в папке")
                     .desired_width((ui.available_width() - 130.).max(55.)),
             );
+            if filter.changed() && self.selection.scope == id {
+                self.selection.items.clear()
+            }
             if f.loading {
                 ui.spinner();
             } else {
@@ -758,16 +761,30 @@ impl Workspace {
         {
             let pos = pos2(files.point[0] as f32, files.point[1] as f32) / ctx.pixels_per_point();
             if let Some(dest) = self.target(pos).1 {
+                // Reject UNC and reparse points before any filesystem metadata lookup.
                 let items = files
                     .paths
                     .into_iter()
-                    .map(|p| Item {
-                        host: None,
-                        path: p.display().to_string(),
-                        dir: p.is_dir(),
+                    .map(|p| -> Result<Item> {
+                        let path = p.display().to_string();
+                        let local = checked(&path)?;
+                        ensure!(
+                            local.file_name().is_some(),
+                            "Укажите файл или папку, кроме корня диска"
+                        );
+                        Ok(Item {
+                            host: None,
+                            path,
+                            dir: local.metadata()?.is_dir(),
+                        })
                     })
-                    .collect();
-                self.dialog = Some(Dialog::Confirm(Change::Copy(items, dest, false, false)))
+                    .collect::<Result<Vec<_>>>();
+                match items {
+                    Ok(items) => {
+                        self.dialog = Some(Dialog::Confirm(Change::Copy(items, dest, false, false)))
+                    }
+                    Err(e) => self.message = format!("Не удалось принять файлы · {e}"),
+                }
             } else {
                 self.message = "Перетащите файлы в папку или на стол".into()
             }
