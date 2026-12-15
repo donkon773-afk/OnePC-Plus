@@ -104,7 +104,7 @@ fn icon(path: &str) -> Result<String> {
         ReleaseDC(None, dc);
         let _ = DeleteObject(bmp.into());
         ensure!(rows == n);
-        for px in pixels.chunks_exact_mut(4) {
+        for px in pixels.as_chunks_mut::<4>().0 {
             px.swap(0, 2)
         }
         Ok(STANDARD.encode(pixels))
@@ -124,7 +124,7 @@ fn recycle(p: &Path) -> Result<()> {
         op.SetOperationFlags(
             FOFX_RECYCLEONDELETE | FOF_ALLOWUNDO | FOF_WANTNUKEWARNING | FOF_NOERRORUI | FOF_SILENT,
         )?;
-        op.DeleteItem(&obj, None)?;
+        op.DeleteItem(&obj, &super::recycle::sink(p))?;
         op.PerformOperations()?;
         ensure!(
             !op.GetAnyOperationsAborted()?.as_bool() && !p.try_exists()?,
@@ -209,6 +209,10 @@ pub fn execute(r: Request, check: impl Fn() -> Result<()>) -> Result<Reply> {
                 )?
             }
             "Переименовано"
+        }
+        Request::Restore(path) => {
+            super::recycle::restore(&path)?;
+            "Восстановлено из корзины"
         }
         Request::Recycle(path) => {
             recycle(&object(&path)?)?;

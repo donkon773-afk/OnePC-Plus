@@ -146,7 +146,7 @@ fn data_object(files: &[PathBuf]) -> Result<IDataObject> {
 }
 pub struct Bridge {
     hwnd: HWND,
-    target: IDropTarget,
+    _target: IDropTarget,
     pub rx: mpsc::Receiver<Files>,
 }
 impl Bridge {
@@ -166,7 +166,11 @@ impl Bridge {
                 return Err(e.into());
             }
         }
-        Ok(Self { hwnd, target, rx })
+        Ok(Self {
+            hwnd,
+            _target: target,
+            rx,
+        })
     }
     pub fn drag(&self, files: &[PathBuf]) -> Result<bool> {
         let data = data_object(files)?;
@@ -213,16 +217,16 @@ fn own_window() -> Result<()> {
             let data = data_object(&files)?;
             let pt = POINTL { x: 14, y: 31 };
             let mut effect = DROPEFFECT_MOVE;
-            b.target
+            b._target
                 .DragEnter(&data, Default::default(), pt, &mut effect)?;
             assert_eq!(effect, DROPEFFECT_NONE);
-            b.target.DragLeave()?;
+            b._target.DragLeave()?;
             effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
-            b.target
+            b._target
                 .DragEnter(&data, Default::default(), pt, &mut effect)?;
             assert_eq!(effect, DROPEFFECT_COPY);
-            b.target.DragOver(Default::default(), pt, &mut effect)?;
-            b.target.Drop(&data, Default::default(), pt, &mut effect)?;
+            b._target.DragOver(Default::default(), pt, &mut effect)?;
+            b._target.Drop(&data, Default::default(), pt, &mut effect)?;
             assert_eq!(effect, DROPEFFECT_COPY);
             let got = b.rx.try_recv()?;
             assert_eq!(got.paths, files);

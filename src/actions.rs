@@ -61,6 +61,7 @@ pub enum Request {
     Recycle(String),
     Shortcut(String, String),
     OpenFile(String),
+    Restore(String),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]

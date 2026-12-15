@@ -498,7 +498,8 @@ fn incoming(ui: &mut Ui, n: &Node) {
     }
 }
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.desk.attach(frame);
         self.render(ctx);
     }
 }
@@ -533,6 +534,7 @@ impl App {
                 && !n.mode.busy()
                 && !n.integration.has_any_active_workload()
                 && !self.desk.active
+                && !self.desk.transferring()
                 && n.prompts.lock().unwrap().is_empty()
                 && let Some(pkg) = n.take_update()
             {
@@ -761,6 +763,7 @@ fn main() -> eframe::Result {
     release::cli();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_drag_and_drop(false)
             .with_inner_size([1080., 740.])
             .with_min_inner_size([840., 540.]),
         ..Default::default()

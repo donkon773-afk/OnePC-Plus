@@ -111,6 +111,7 @@ impl Stats {
 }
 pub enum Output<'a> {
     Native,
+    #[cfg(test)]
     Bench,
     Embedded(&'a mut dyn FnMut(crate::egui::ColorImage)),
 }
@@ -124,7 +125,10 @@ pub fn run(
     mut status: impl FnMut(&str) -> Option<Vec<Input>>,
 ) -> Result<Stats> {
     let desktop = target.is_desktop();
+    #[cfg(test)]
     let bench = matches!(output, Output::Bench);
+    #[cfg(not(test))]
+    let bench = false;
     let embedded = matches!(output, Output::Embedded(_));
     ensure!(!embedded || !desktop);
     c.read_timeout(5)?;

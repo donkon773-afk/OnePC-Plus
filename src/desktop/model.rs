@@ -1,5 +1,5 @@
 use super::*;
-use egui::{Pos2, Rect, Vec2, pos2, vec2};
+use egui::{Pos2, Rect, Vec2, vec2};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -291,6 +291,7 @@ impl Stack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::pos2;
     fn sample(name: &str) -> Item {
         Item {
             host: None,

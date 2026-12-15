@@ -379,6 +379,7 @@ impl Node {
             }
             Request::Batch(_) => "Очередь расчётов".into(),
             Request::Icons(paths) => format!("Значки · {} объектов", paths.len()),
+            Request::Restore(path) => format!("Восстановить из корзины {path:?}"),
             Request::Recycle(path) => format!("Переместить в корзину {path:?}"),
             Request::Rename(path, name) => format!("Переименовать {path:?} в {name:?}"),
             Request::Shortcut(path, target) => format!("Создать ярлык {path:?} → {target:?}"),
@@ -439,7 +440,7 @@ impl Node {
                 spec.channel,
                 spec.target_version.as_deref().unwrap_or("последняя")
             ),
-            Request::OpenFile(_) | Request::Recycle(_) | Request::Rename(..) | Request::Shortcut(..) => Self::describe(r),
+            Request::Restore(_) | Request::OpenFile(_) | Request::Recycle(_) | Request::Rename(..) | Request::Shortcut(..) => Self::describe(r),
             _ => format!("{r:?}"),
         };
         let mut queue = self.prompts.lock().unwrap();
@@ -682,6 +683,7 @@ impl Node {
                         | Request::Rename(..)
                         | Request::Recycle(_)
                         | Request::Shortcut(..)
+                        | Request::Restore(_)
                         | Request::OpenFile(_)
                         | Request::Console(..)
                         | Request::Run(..)
