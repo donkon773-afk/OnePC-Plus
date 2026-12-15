@@ -38,6 +38,108 @@ pub enum Request {
     Run(String, Vec<String>),
     Stop(Process),
     Compute(Job, u64),
+    // Хранилище по содержимому (cas.rs, cas_net.rs). Только в конец enum.
+    CasPublish(String),
+    CasHave(Vec<String>),
+    CasGet(String),
+    CasPut(String, u64),
+    CasFetch(crate::node::Peer, Vec<String>),
+    CasAssemble(crate::cas::Manifest, String),
+    // Stage 7: BlackFox Link integration RPCs (strictly appended to the end of enum Request; no paths/URLs).
+    LinkState,
+    LinkStartAgent(LinkAgentMode, u16),
+    LinkDeploy(LinkDeploySpec),
+    LinkActivity(LinkActivityNotice),
+    // Этап 3: видео и весь стол.
+    Monitors,
+    Stream(crate::video::Target, crate::capture::Options, bool),
+    // Этап 5: протокол агента (строго в конец enum).
+    AgentShell {
+        shell: String,
+        command: String,
+        cwd: Option<String>,
+        timeout_sec: u32,
+    },
+    AgentWriteFile {
+        path: String,
+        content: Vec<u8>,
+        overwrite: bool,
+        backup_id: Option<String>,
+    },
+    AgentEditFile {
+        path: String,
+        old_text: String,
+        new_text: String,
+        replace_all: bool,
+        backup_id: Option<String>,
+    },
+    AgentSearch {
+        path: String,
+        pattern: String,
+        name_glob: Option<String>,
+        max_results: u32,
+    },
+    AgentRollback {
+        backup_id: String,
+    },
+    AgentActivity {
+        active: bool,
+        label: String,
+        ttl_sec: u32,
+    },
+    // Этап 4. Старые варианты сохраняют порядок.
+    DesktopRoots,
+    Icons(Vec<String>),
+    Inspect(String),
+    Rename(String, String),
+    Recycle(String),
+    Shortcut(String, String),
+    OpenFile(String),
+    Restore(String),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkAgentMode {
+    #[default]
+    Agent,
+    BfmoeWorker,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkDeploySpec {
+    pub action: String,
+    pub channel: String,
+    #[serde(default)]
+    pub target_version: Option<String>,
+    #[serde(default)]
+    pub start_agent_after: bool,
+    #[serde(default)]
+    pub source_port: u16,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LinkActivityNotice {
+    pub active: bool,
+    pub engine: String,
+    pub model_label: String,
+    pub layers: String,
+    pub ttl_sec: u32,
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LinkRemoteState {
+    pub allow_link: bool,
+    pub is_admin: bool,
+    pub onepc_version: String,
+    pub update_v2_capable: bool,
+    pub installed: bool,
+    pub install_kind: Option<String>,
+    pub link_version: Option<String>,
+    pub agent_running: bool,
+    pub agent_port: Option<u16>,
+    pub rpc_running: bool,
+    pub rpc_port: Option<u16>,
+    pub bfmoe_worker_running: bool,
+    pub bfmoe_worker_port: Option<u16>,
 }
 #[derive(Debug, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
 pub enum Job {
@@ -59,6 +161,27 @@ pub enum Reply {
     Alive,
     Ready,
     Error(String),
+    // Только в конец enum.
+    Manifest(crate::cas::Manifest),
+    Missing(Vec<String>),
+    LinkInfo(LinkRemoteState),
+    Monitors(Vec<crate::video::desktop::Monitor>),
+    // Этап 5: ответы агента (строго в конец enum).
+    AgentShellResult {
+        exit_code: i32,
+        stdout: String,
+        stderr: String,
+        timed_out: bool,
+        stopped: bool,
+    },
+    AgentFileEdited {
+        path: String,
+        diff: String,
+        backup: String,
+    },
+    AgentSearchHits(Vec<String>),
+    Icons(Vec<String>),
+    FileInfo(u64, u64, bool, Option<(String, bool)>),
 }
 pub fn checked(input: &str) -> Result<PathBuf> {
     let bytes = input.as_bytes();
@@ -321,7 +444,7 @@ pub fn standalone(r: Request, check: impl Fn() -> Result<()>) -> Result<Reply> {
             );
             Ok(Reply::Ok(format!("Завершён PID {pid}")))
         }
-        _ => anyhow::bail!("Неизвестная операция"),
+        other => crate::desktop::shell::execute(other, check),
     }
 }
 pub fn local(job: Job, path: &Path) -> Result<String> {

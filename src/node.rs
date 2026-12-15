@@ -37,6 +37,8 @@ pub struct Prompt {
 }
 pub struct Node {
     pub updates: crate::update::Updates,
+    pub integration: crate::integration::Integration,
+    pub agent: crate::agent::AgentNodeState,
     pub selected_ip: Option<std::net::Ipv4Addr>,
     pub id: Identity,
     recent: Mutex<HashMap<Key, Instant>>,
@@ -47,6 +49,8 @@ pub struct Node {
     _lock: File,
     pub network: Mutex<String>,
     pub stats: Mutex<Stats>,
+    /// Последний снимок Monitor по каждому пиру — кэш для выбора исполнителя.
+    pub peer_stats: Mutex<HashMap<Key, Stats>>,
     epochs: Mutex<HashMap<Key, usize>>,
     pub grants: Mutex<HashMap<Key, (Access, String)>>,
     pub prompts: Mutex<VecDeque<Prompt>>,
@@ -123,6 +127,8 @@ impl Node {
             .open(profile.join("audit.log"))?;
         let node = Arc::new(Self {
             updates: crate::update::Updates::new(profile, &settings)?,
+            integration: crate::integration::Integration::new()?,
+            agent: crate::agent::AgentNodeState::default(),
             selected_ip: selected,
             recent: Mutex::default(),
             id: Identity::load(addr, nets, &settings),
@@ -136,6 +142,7 @@ impl Node {
                 .filter(|s| crate::discovery::valid(s))
                 .unwrap_or_else(|| "PC".into()),
             stats: Mutex::default(),
+            peer_stats: Mutex::default(),
             epochs: Mutex::default(),
             grants: Mutex::new(grants),
             prompts: Mutex::default(),
@@ -147,9 +154,38 @@ impl Node {
             tool: Mutex::default(),
         });
         node.audit(&format!("Старт {addr}"))?;
+        crate::integration_http::start_server(&node)?;
+        // Общий результат замера скорости: Meter его читает, а отдельный поток
+        // меряет (один раз при старте, если кэш протух, и далее не чаще раза в
+        // сутки) и складывает в папку профиля.
+        let speed = Arc::new(Mutex::new(crate::profile::load_cached(profile)));
+        {
+            let speed = speed.clone();
+            let dir = profile.to_owned();
+            let weak = Arc::downgrade(&node);
+            thread::spawn(move || {
+                while weak.upgrade().is_some() {
+                    // Замер — без удержания блокировки: sample() читает этот кэш
+                    // и не должен ждать окончания замера. В тестах замер не
+                    // запускаем: он не нужен и нагружает CPU параллельных тестов.
+                    if !cfg!(test) && speed.lock().unwrap().stale() {
+                        let fresh = crate::profile::bench_speed();
+                        let mut s = speed.lock().unwrap();
+                        *s = fresh;
+                        crate::profile::save(&dir, &s);
+                    }
+                    for _ in 0..60 {
+                        if weak.upgrade().is_none() {
+                            return;
+                        }
+                        thread::sleep(Duration::from_secs(1));
+                    }
+                }
+            });
+        }
         let weak = Arc::downgrade(&node);
         thread::spawn(move || {
-            let mut meter = Meter::new();
+            let mut meter = Meter::new(speed);
             while let Some(n) = weak.upgrade() {
                 *n.stats.lock().unwrap() = meter.sample();
                 drop(n);
@@ -195,7 +231,9 @@ impl Node {
         // Serialize against persistence. A late approval must not restore access.
         let _settings = self.settings.lock().unwrap();
         self.mode.stop(None);
+        self.agent.stop_all();
         self.stopped.store(true, Ordering::Release);
+        self.integration.shutdown();
         self.grants.lock().unwrap().clear();
         self.prompts.lock().unwrap().clear();
     }
@@ -254,6 +292,17 @@ impl Node {
                 .unwrap()
                 .insert(key, (device.access, device.peer.addr.to_string()));
         }
+        drop(s);
+        if let Some(dev_json) = self.build_peer_device_json(key) {
+            self.integration.emit(
+                "device_added",
+                serde_json::json!({
+                    "device_id": code(&key),
+                    "device": dev_json,
+                }),
+                false,
+            );
+        }
         Ok(())
     }
     pub(crate) fn epoch(&self, key: Key) -> usize {
@@ -275,12 +324,27 @@ impl Node {
         update.owners.retain(|o| o.peer != key);
         update.incoming.retain(|d| d.peer.key != key);
         update.outgoing.retain(|d| d.peer.key != key);
+        update.link_allowed_peers.retain(|k| k != &key);
+        self.integration
+            .cancel_jobs_for_device(key, "trust_revoked");
+        self.integration.set_workload(key, None);
+        self.integration.remotes.lock().unwrap().remove(&key);
+        self.agent.clear_remote_activity(key);
         self.prompts.lock().unwrap().retain(|q| q.key != key);
         let log = self.audit(&format!("Отзыв {}", code(&key)));
         update
             .save(&self.profile)
             .context("Отзыв не записан на диск. Повторите перед выходом")?;
         *s = update;
+        drop(s);
+        self.integration.emit(
+            "device_removed",
+            serde_json::json!({
+                "device_id": code(&key),
+                "reason": "trust_revoked",
+            }),
+            false,
+        );
         log
     }
     #[cfg(test)]
@@ -314,10 +378,42 @@ impl Node {
             Request::Control(w, o) => {
                 format!("Управление окном PID {} · системный ввод {}", w.pid, o.full)
             }
+            Request::Stream(t, o, _) => {
+                format!("Видеосеанс · {} · системный ввод {}", t.label(), o.full)
+            }
             Request::Batch(_) => "Очередь расчётов".into(),
+            Request::Icons(paths) => format!("Значки · {} объектов", paths.len()),
+            Request::Restore(path) => format!("Восстановить из корзины {path:?}"),
+            Request::Recycle(path) => format!("Переместить в корзину {path:?}"),
+            Request::Rename(path, name) => format!("Переименовать {path:?} в {name:?}"),
+            Request::Shortcut(path, target) => format!("Создать ярлык {path:?} → {target:?}"),
+            Request::OpenFile(path) => format!("Открыть файл в Windows {path:?}"),
             Request::Console(exe, args) => format!("Console({exe:?}, {} арг.)", args.len()),
             Request::Run(exe, args) => format!("Run({exe:?}, {} арг.)", args.len()),
-            _ => format!("{r:?}"),
+            Request::LinkState => "LinkState".into(),
+            Request::LinkStartAgent(mode, wait) => {
+                format!("LinkStartAgent({mode:?}, wait={wait}s)")
+            }
+            Request::LinkDeploy(spec) => {
+                format!("LinkDeploy({}, {})", spec.action, spec.channel)
+            }
+            Request::LinkActivity(n) => format!("LinkActivity(active={})", n.active),
+            Request::AgentShell { shell, command, .. } => format!(
+                "AgentShell({shell}, {:?})",
+                command.chars().take(80).collect::<String>()
+            ),
+            Request::AgentWriteFile { path, content, .. } => {
+                format!("AgentWriteFile({path:?}, {} байт)", content.len())
+            }
+            Request::AgentEditFile { path, .. } => format!("AgentEditFile({path:?})"),
+            Request::AgentSearch { path, pattern, .. } => {
+                format!("AgentSearch({path:?}, {pattern:?})")
+            }
+            Request::AgentRollback { backup_id } => format!("AgentRollback({backup_id})"),
+            Request::AgentActivity { active, label, .. } => {
+                format!("AgentActivity(active={active}, {label:?})")
+            }
+            _ => crate::cas_net::describe(r).unwrap_or_else(|| format!("{r:?}")),
         }
     }
     pub(crate) fn ask(&self, key: Key, source: String, r: &Request) -> Result<Access> {
@@ -349,10 +445,48 @@ impl Node {
                 }
             ),
             Request::Unified => "Первое включение единого компьютера. Разрешить этому ПК задать пароль пары? С этим паролем будут доступны обмен текстом, передача новых файлов в Inbox, создание папок и список окон без отдельных запросов.".into(),
+            Request::Monitors => "Показать список мониторов без доступа к изображению".into(),
+            Request::Stream(t,o,_) => format!("ОТДЕЛЬНОЕ РАЗРЕШЕНИЕ · {} · {} · остановка Ctrl+Alt+F10{}",
+                t.label(), if o.full {"ПОЛНОЕ УПРАВЛЕНИЕ · SendInput, мышь и клавиатура"}else{"мягкое управление"},
+                if t.is_desktop(){" · весь монитор и обмен текстом буфера в обе стороны по команде. В едином режиме доступны системные сочетания."}else{""}),
             Request::Windows => "Показать список заголовков доступных окон (без управления)".into(),
             Request::Batch(plan) => format!(
                 "Разрешить обработку очереди до отключения? Только доверенные данные и программы.\n{plan:?}"
             ),
+            Request::LinkDeploy(spec) => format!(
+                "Установить/обновить BlackFox Link (действие: {}, канал: {}, версия: {})? Пакет будет проверен подписью владельца Ed25519.",
+                spec.action,
+                spec.channel,
+                spec.target_version.as_deref().unwrap_or("последняя")
+            ),
+            Request::AgentShell {
+                shell,
+                command,
+                cwd,
+                ..
+            } => format!(
+                "Агент · выполнить команду ({shell}){}\n{}",
+                cwd.as_deref()
+                    .map(|d| format!(" в {d}"))
+                    .unwrap_or_default(),
+                command.chars().take(400).collect::<String>()
+            ),
+            Request::AgentWriteFile {
+                path,
+                content,
+                overwrite,
+                ..
+            } => format!(
+                "Агент · записать файл {path} ({} байт, перезапись: {overwrite}). Будет создана резервная копия.",
+                content.len()
+            ),
+            Request::AgentEditFile { path, .. } => format!(
+                "Агент · отредактировать файл {path}. Будет создана резервная копия."
+            ),
+            Request::AgentRollback { backup_id } => {
+                format!("Агент · откатить файл из резервной копии {backup_id}")
+            }
+            Request::Restore(_) | Request::OpenFile(_) | Request::Recycle(_) | Request::Rename(..) | Request::Shortcut(..) => Self::describe(r),
             _ => format!("{r:?}"),
         };
         let mut queue = self.prompts.lock().unwrap();
@@ -384,7 +518,7 @@ impl Node {
         }
         let label = format!("{} {}", addr.ip(), code(&key));
         let unified = matches!(r, Request::Unified);
-        let polling = matches!(r, Request::Monitor);
+        let polling = matches!(r, Request::Monitor | Request::LinkState);
         if !polling {
             self.audit(&format!("{label} {}", Self::describe(&r)))?;
         }
@@ -425,7 +559,13 @@ impl Node {
             ensure!(access().is_some(), "Сначала сопряжение");
             if polling {
                 self.recent.lock().unwrap().insert(key, Instant::now());
+                if matches!(r, Request::LinkState) {
+                    return self.handle_link_rpc(key, addr, r);
+                }
                 return Ok(Reply::Stats(self.stats.lock().unwrap().clone()));
+            }
+            if matches!(r, Request::LinkActivity(_)) {
+                return self.handle_link_rpc(key, addr, r);
             }
             if matches!(r, Request::Unified) {
                 return self.receive_mode(c, addr);
@@ -467,6 +607,38 @@ impl Node {
                 Request::VideoTools => {
                     crate::pool::tools()?;
                     return Ok(Reply::Ready);
+                }
+                Request::LinkStartAgent(..) | Request::LinkDeploy(_) => {
+                    return self.handle_link_rpc(key, addr, r);
+                }
+                Request::Monitors | Request::Stream(..) => {
+                    use crate::video;
+                    ensure!(
+                        access() == Some(Access::Control),
+                        "Управление окнами не разрешено"
+                    );
+                    ensure!(crate::capture::unlocked(), "Рабочий стол заблокирован");
+                    if let Request::Stream(t, o, _) = &r {
+                        t.validate(*o)?;
+                    }
+                    let mode = self.mode.permit(key, &Request::Windows);
+                    if matches!(r, Request::Stream(..)) || mode.is_none() {
+                        self.ask(key, addr.to_string(), &r)?;
+                    }
+                    let authorized = || {
+                        check()?;
+                        ensure!(access() == Some(Access::Control));
+                        if let Some(flag) = &mode {
+                            ensure!(flag.load(Ordering::Acquire), "Единый компьютер выключен");
+                        }
+                        Ok(())
+                    };
+                    authorized()?;
+                    if let Request::Stream(t, o, udp) = r {
+                        self.audit(&format!("{label} · разрешено · {}", t.label()))?;
+                        return video::serve(&self.id, c, t, o, udp, mode.is_some(), authorized);
+                    }
+                    return Ok(Reply::Monitors(video::desktop::list()?));
                 }
                 Request::Control(..) | Request::Windows | Request::Batch(_) => {
                     if let Request::Control(w, _) = &r {
@@ -545,11 +717,39 @@ impl Node {
                     thread::sleep(Duration::from_millis(40));
                 }
             }
+            let r = match crate::cas_net::serve(self, c, r, &check, session.is_some(), key, addr)? {
+                Ok(reply) => return Ok(reply),
+                Err(r) => r,
+            };
+            // Команды и правки агента на этом ПК — как Console/Write: вне режима единого
+            // компьютера владелец подтверждает каждую (режимы доступа агента действуют только
+            // на стороне того, кто его запустил, и не заменяют согласия владельца этого ПК).
+            if session.is_none()
+                && matches!(
+                    r,
+                    Request::AgentShell { .. }
+                        | Request::AgentWriteFile { .. }
+                        | Request::AgentEditFile { .. }
+                        | Request::AgentRollback { .. }
+                )
+            {
+                self.ask(key, addr.to_string(), &r)?;
+                check()?;
+            }
+            let r = match crate::agent::tools::serve_agent_rpc(self, c, r, &check, key, addr)? {
+                Ok(reply) => return Ok(reply),
+                Err(r) => r,
+            };
             if session.is_none()
                 && matches!(
                     r,
                     Request::MakeDir(_)
                         | Request::Delete(_)
+                        | Request::Rename(..)
+                        | Request::Recycle(_)
+                        | Request::Shortcut(..)
+                        | Request::Restore(_)
+                        | Request::OpenFile(_)
                         | Request::Console(..)
                         | Request::Run(..)
                         | Request::Stop(_)
@@ -557,6 +757,24 @@ impl Node {
                 )
             {
                 self.ask(key, addr.to_string(), &r)?;
+            }
+            // Единый компьютер + установленная служба: программа запускается с повышенными
+            // правами в сеансе пользователя через брокер службы (права выдал администратор при
+            // установке, плашка активна, запись в журнале). Без службы — обычный запуск.
+            if session.is_some()
+                && let Request::Run(exe, args) = &r
+                && crate::service::available()
+            {
+                check()?;
+                return match crate::service::call(&crate::service::BrokerRequest::RunElevated {
+                    exe: exe.clone(),
+                    args: args.clone(),
+                })? {
+                    crate::service::BrokerReply::Started(pid) => {
+                        Ok(Reply::Ok(format!("PID {pid} · администратор (служба)")))
+                    }
+                    other => bail!("Неожиданный ответ службы: {other:?}"),
+                };
             }
             execute(c, r, check)
         })();
@@ -596,6 +814,9 @@ impl Node {
         match r {
             Request::Monitor => c.read_timeout(3)?,
             Request::Console(..) => c.read_timeout(145)?, // 75s approval + 60s execution + pipe drains
+            Request::AgentShell { timeout_sec, .. } => {
+                c.read_timeout(u64::from(timeout_sec.clamp(1, 300)) + 85)?
+            }
             _ => {}
         }
         if matches!(r, Request::Pair) {
@@ -626,6 +847,44 @@ impl Node {
                 get(&mut c)
             }
             (_, other) => Ok(other),
+        }
+    }
+    /// Вариант `call` с мгновенной отменой через `CancelToken` (закрывает сокет при «Стоп»).
+    #[allow(dead_code)]
+    pub fn call_cancellable(
+        &self,
+        p: Peer,
+        r: Request,
+        cancel: Option<&Arc<crate::agent::http::CancelToken>>,
+    ) -> Result<Reply> {
+        if cancel.is_some_and(|c| c.is_stopped()) {
+            bail!("Остановлено пользователем");
+        }
+        self.audit(&format!(
+            "→ {} {} {}",
+            p.addr,
+            code(&p.key),
+            Self::describe(&r)
+        ))?;
+        let mut c = self.id.connect(p.addr, p.key)?;
+        if let Request::AgentShell { timeout_sec, .. } = &r {
+            c.read_timeout(u64::from((*timeout_sec).clamp(1, 300)) + 85)?;
+        }
+        let _guard = cancel.and_then(|tok| {
+            c.opposite()
+                .ok()
+                .map(|ch| tok.register(move || ch.shutdown()))
+        });
+        c.put(&r)?;
+        match c.get(32 * 1024 * 1024) {
+            Ok(Reply::Error(e)) => bail!("{e}"),
+            Ok(v) => Ok(v),
+            Err(e) => {
+                if cancel.is_some_and(|tok| tok.is_stopped()) {
+                    bail!("Остановлено пользователем");
+                }
+                Err(e)
+            }
         }
     }
 }

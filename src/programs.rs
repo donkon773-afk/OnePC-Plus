@@ -13,7 +13,7 @@ use windows::{
     core::{HSTRING, Interface},
 };
 
-fn shortcut(path: &Path) -> windows::core::Result<Option<String>> {
+pub(crate) fn shortcut(path: &Path) -> windows::core::Result<Option<String>> {
     // Read only. Never call Resolve, invoke the shell or follow network targets.
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;

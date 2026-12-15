@@ -1,29 +1,47 @@
 #![windows_subsystem = "windows"]
 mod actions;
+mod agent;
+// Модули этапа 6 (голос/вложения) пока не подключены к GUI — GUI делает отдельная часть.
+#[allow(dead_code)]
+mod attach;
 mod capture;
+mod cas;
+mod cas_net;
 mod codec;
 mod dashboard;
 mod desktop;
 mod discovery;
 mod easy;
+mod integration;
+mod integration_http;
 mod jobs;
 mod metrics;
 mod node;
 mod pool;
+mod profile;
 #[cfg(test)]
 mod profile_tests;
 mod programs;
 mod release;
 mod restart;
+mod service;
 #[cfg(test)]
 mod service_model;
+#[cfg(test)]
+mod stage6_tests;
+#[cfg(test)]
+mod stage7_tests;
 mod store;
 #[cfg(test)]
 mod tests;
 mod tree;
 mod unified;
 mod update;
+mod update_v2;
+mod video;
 mod view;
+#[allow(dead_code)]
+mod voice;
 mod wgc;
 mod wire;
 
@@ -59,6 +77,8 @@ enum Event {
 type Message = anyhow::Result<Event>;
 struct App {
     mode_ui: unified::Panel,
+    ai_ui: agent::ui::ProfilesPanel,
+    agent_win: agent::window::AgentWindow,
     first_frame: bool,
     desk: desktop::Desktop,
     interfaces: Vec<(std::net::Ipv4Addr, u8)>,
@@ -98,6 +118,8 @@ impl App {
         let (tx, rx) = mpsc::channel();
         Self {
             mode_ui: Default::default(),
+            ai_ui: Default::default(),
+            agent_win: Default::default(),
             first_frame: true,
             desk: Default::default(),
             interfaces: interfaces(),
@@ -153,6 +175,9 @@ impl App {
                     r.polling = false;
                     r.online = data.is_some();
                     if let Some(s) = data {
+                        if let Some(n) = &self.node {
+                            n.peer_stats.lock().unwrap().insert(p.key, s.clone());
+                        }
                         append(&mut r.history, s);
                     }
                 }
@@ -226,6 +251,10 @@ impl App {
                         Ok(Reply::Stats(s)) => Some(s),
                         _ => None,
                     };
+                    n.integration.update_remote_stats(p.key, data.clone());
+                    if data.is_some() {
+                        let _ = n.refresh_peer_link_state(p);
+                    }
                     let _ = tx.send(Ok(Event::Poll(p, data)));
                 });
             }
@@ -482,7 +511,8 @@ fn incoming(ui: &mut Ui, n: &Node) {
     }
 }
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.desk.attach(frame);
         self.render(ctx);
     }
 }
@@ -515,7 +545,10 @@ impl App {
             n.poll_updates();
             if !self.busy
                 && !n.mode.busy()
+                && !n.integration.has_any_active_workload()
+                && !n.agent.is_active()
                 && !self.desk.active
+                && !self.desk.transferring()
                 && n.prompts.lock().unwrap().is_empty()
                 && let Some(pkg) = n.take_update()
             {
@@ -560,6 +593,72 @@ impl App {
                 }
             });
             if let Some(n) = &node {
+                let self_workload = n.integration.active_workload(n.id.key());
+                let managed = n.integration.managed_agent_running();
+                if self_workload.is_some() || managed.is_some() {
+                    ui.add_space(4.);
+                    egui::Frame::group(ui.style())
+                        .fill(Color32::from_rgb(78, 44, 12))
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                if let Some(w) = &self_workload {
+                                    let model = if w.model_label.is_empty() {
+                                        "нейросеть"
+                                    } else {
+                                        &w.model_label
+                                    };
+                                    let layers = if w.layers.is_empty() {
+                                        String::new()
+                                    } else {
+                                        format!(" · слои {}", w.layers)
+                                    };
+                                    ui.colored_label(
+                                        Color32::from_rgb(255, 200, 90),
+                                        format!(
+                                            "● BlackFox Link нагружает это устройство: {} · {model}{layers}",
+                                            if w.engine.is_empty() { "Link" } else { &w.engine }
+                                        ),
+                                    );
+                                }
+                                if let Some((pid, _, port)) = managed {
+                                    ui.colored_label(
+                                        Color32::from_rgb(255, 220, 140),
+                                        format!(
+                                            "Агент BlackFox Link запущен через OnePC (PID {pid}, порт {port})"
+                                        ),
+                                    );
+                                    if ui.button("Остановить агент Link").clicked()
+                                        && n.integration.stop_managed_agent()
+                                    {
+                                        let _ = n.audit(
+                                            "Агент BlackFox Link остановлен пользователем из панели OnePC",
+                                        );
+                                        self.status = "Агент BlackFox Link остановлен".into();
+                                    }
+                                }
+                            });
+                        });
+                }
+                if let Some(agent_label) = n.agent.active_summary() {
+                    ui.add_space(4.);
+                    egui::Frame::group(ui.style())
+                        .fill(Color32::from_rgb(18, 62, 74))
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.colored_label(
+                                    Color32::from_rgb(130, 235, 255),
+                                    format!(
+                                        "● Действует агент OnePC: {agent_label} · горячая клавиша Ctrl+Alt+F8"
+                                    ),
+                                );
+                                if ui.button("Стоп").clicked() {
+                                    n.agent.stop_all();
+                                    let _ = n.audit("Агент остановлен пользователем с плашки OnePC");
+                                    self.status = "Агент остановлен".into();
+                                }
+                            });
+                        });
+                }
                 incoming(ui, n);
             }
             ui.add_space(6.);
@@ -581,7 +680,9 @@ impl App {
                         "Файлы",
                         "Процессы",
                         "Вычисления",
+                        "Нейросети",
                         "Журнал",
+                        "Агент",
                     ]
                     .iter()
                     .enumerate()
@@ -615,6 +716,11 @@ impl App {
                     self.request(p, r);
                 }
             });
+            return;
+        }
+        if self.tab == 7 {
+            // Окно агента ведёт собственную прокрутку журнала и поле ввода внизу.
+            self.agent_win.render(ui, &n, Some(n.clone()));
             return;
         }
         egui::ScrollArea::vertical()
@@ -685,6 +791,7 @@ impl App {
                 }
             }
             4 => self.tasks(ui),
+            5 => self.ai_ui.render(ui, n),
             _ => {
                 ui.heading("Журнал · время Unix");
                 for line in n.events.lock().unwrap().iter() {
@@ -696,8 +803,10 @@ impl App {
 }
 fn main() -> eframe::Result {
     release::cli();
+    service::cli();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_drag_and_drop(false)
             .with_inner_size([1080., 740.])
             .with_min_inner_size([840., 540.]),
         ..Default::default()

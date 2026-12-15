@@ -28,7 +28,12 @@ fn flip_helper() -> Result<()> {
         let width = size.min(GetSystemMetrics(SM_CXSCREEN));
         let height = (width * 9 / 16).min(GetSystemMetrics(SM_CYSCREEN));
         let hwnd = CreateWindowExW(
-            WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+            WS_EX_NOACTIVATE
+                | if std::env::var_os("ONEPC_TOOL_PROBE").is_some() {
+                    WS_EX_TOOLWINDOW
+                } else {
+                    WS_EX_APPWINDOW
+                },
             windows_sys::w!("STATIC"),
             windows_sys::w!("OnePC Flip Test"),
             WS_POPUP | WS_VISIBLE,
@@ -101,7 +106,16 @@ fn flip_helper() -> Result<()> {
     Ok(())
 }
 fn flip(width: i32) -> Result<(Child, Window)> {
-    let mut child = Command::new(std::env::current_exe()?)
+    flip_style(width, false)
+}
+fn flip_style(width: i32, tool: bool) -> Result<(Child, Window)> {
+    let mut command = Command::new(std::env::current_exe()?);
+    if tool {
+        command.env("ONEPC_TOOL_PROBE", "1");
+    } else {
+        command.env_remove("ONEPC_TOOL_PROBE");
+    }
+    let mut child = command
         .env("ONEPC_FLIP", width.to_string())
         .args([
             "--exact",
@@ -510,5 +524,152 @@ fn live_owner() -> Result<()> {
     ensure!((closed..=closed + 500000).contains(&released));
     drop(child.stdin.take());
     ensure!(child.wait()?.success());
+    Ok(())
+}
+
+#[test]
+#[ignore = "own flip window, no input"]
+fn wgc_rate() -> Result<()> {
+    let (mut probe, tool) = flip_style(1920, true)?;
+    println!("WS_EX_TOOLWINDOW: {:?}", wgc::Source::new(&tool).err());
+    drop(probe.stdin.take());
+    probe.wait()?;
+    let (mut child, w) = flip(1920)?;
+    let mut mode = DEVMODEW {
+        dmSize: size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    unsafe {
+        ensure!(EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut mode) != 0);
+    }
+    let hz = mode.dmDisplayFrequency;
+    let mut source = wgc::Source::new(&w)?;
+    let t = Instant::now();
+    let mut count = 0;
+    let mut changes = 0;
+    let mut prev = None;
+    while t.elapsed() < Duration::from_secs(4) {
+        if let Some(p) = source.next(&w)? {
+            count += 1;
+            changes += usize::from(prev.replace(p[2]) != Some(p[2]));
+        } else {
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let fps = count as f64 / t.elapsed().as_secs_f64();
+    println!(
+        "WGC {:?} {hz} Hz: {fps:.2} fps {count} frames {changes} changes",
+        w.dimensions()?
+    );
+    drop(child.stdin.take());
+    child.wait()?;
+    ensure!(fps >= 0.9 * hz as f64 && changes > count * 9 / 10);
+    Ok(())
+}
+
+#[test]
+#[ignore = "own 1080p flip source + D3D11 viewer, no input"]
+fn stage3_loopback() -> Result<()> {
+    let (mut child, w) = flip(1920)?;
+    let tmp = tempfile::tempdir_in("target-astra")?;
+    let a = Node::start("127.0.0.1:0".parse()?, &tmp.path().join("viewer"))?;
+    let b = Node::start("127.0.0.1:0".parse()?, &tmp.path().join("host"))?;
+    println!("{} → {}", a.id.addr, b.id.addr);
+    b.grants
+        .lock()
+        .unwrap()
+        .insert(a.id.key(), (Access::Control, "bench".into()));
+    let target = video::Target::Window(w.clone());
+    let o = Options {
+        fps: 144,
+        mbps: 40,
+        hardware: true,
+        ..Default::default()
+    };
+    for (udp, recovery) in [(true, false), (false, false), (true, true)] {
+        let mut c = a.id.connect(b.id.addr, b.id.key())?;
+        c.put(&Request::Stream(target.clone(), o, udp))?;
+        for _ in 0..300 {
+            if let Some(q) = b.prompts.lock().unwrap().pop_front() {
+                ensure!(q.key == a.id.key() && q.request.contains("мягкое управление"));
+                q.answer.send(Some(Access::Control)).unwrap();
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        match c.get::<Reply>(4096)? {
+            Reply::Ready => (),
+            r => bail!("{r:?}"),
+        }
+        if recovery {
+            video::client::recovery(&a.id, c, &w)?;
+            break;
+        }
+        let r = video::client::run(
+            &a.id,
+            c,
+            &target,
+            o,
+            udp,
+            video::client::Output::Bench,
+            |_| Some(vec![]),
+        )
+        .inspect_err(|_| {
+            for line in b.events.lock().unwrap().iter().take(3) {
+                println!("host: {line}");
+            }
+        })?;
+        println!("udp={udp} p50/p95 ms {}", r.summary());
+        ensure!(r.samples.len() >= 100 && r.gpu >= 100 && r.wgc >= 100 && (r.udp >= 100) == udp);
+        thread::sleep(Duration::from_millis(300));
+    }
+    drop(child.stdin.take());
+    child.wait()?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "DXGI primary, GPU-only, no display, no input"]
+fn desktop_texture() -> Result<()> {
+    let (mut child, _) = flip(1920)?;
+    let m = video::desktop::list()?
+        .into_iter()
+        .find(|m| m.left == 0 && m.top == 0)
+        .context("Нет основного монитора")?;
+    let mut d = video::desktop::Dup::new(&m)?;
+    let mut texture = None;
+    unsafe {
+        d.dev.CreateTexture2D(
+            &D3D11_TEXTURE2D_DESC {
+                Width: m.width,
+                Height: m.height,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                ..Default::default()
+            },
+            None,
+            Some(&mut texture),
+        )?;
+    }
+    let t = Instant::now();
+    let mut n = 0;
+    while t.elapsed() < Duration::from_secs(2) {
+        if d.read(texture.as_ref())?.is_some() {
+            n += 1;
+        }
+    }
+    println!(
+        "DDA {}: {n} frames in {:.3}s",
+        m.label(),
+        t.elapsed().as_secs_f64()
+    );
+    drop(child.stdin.take());
+    child.wait()?;
+    ensure!(n > 1);
     Ok(())
 }

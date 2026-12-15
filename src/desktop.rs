@@ -1,3 +1,10 @@
+mod commands;
+mod model;
+mod ole;
+mod recycle;
+pub(crate) mod shell;
+mod surface;
+mod work;
 use super::*;
 use anyhow::{Result, bail, ensure};
 use std::{
@@ -19,6 +26,7 @@ struct Host {
     label: String,
     load: f32,
     free: f32,
+    profile: crate::profile::Profile,
 }
 impl Host {
     fn new(id: Target, s: &Stats) -> Self {
@@ -31,14 +39,16 @@ impl Host {
             label,
             load: s.load,
             free: s.ram.1.saturating_sub(s.ram.0) as f32 / 1073741824.,
+            profile: s.profile.clone(),
         }
     }
+    /// Оценка из профиля узла; недоступный узел (батарея/игра) — минимум.
     fn score(&self) -> f32 {
-        0.65 * (1. - self.load.clamp(0., 100.) / 100.) + 0.35 * self.free / (self.free + 8.)
+        self.profile.score(self.load, self.free).unwrap_or(f32::MIN)
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Item {
     host: Target,
     path: String,
@@ -57,6 +67,7 @@ pub(super) enum Update {
 }
 #[derive(Default)]
 pub(super) struct Desktop {
+    space: work::Workspace,
     view: view::Viewer,
     pool: pool::Panel,
     pub active: bool,
@@ -138,10 +149,26 @@ fn catalog<'a>(
     result
 }
 fn choose<'a>(app: &Program<'a>, wanted: Option<Target>) -> Option<(&'a Host, &'a str)> {
-    app.locations
+    let all: Vec<(&'a Host, &'a str)> = app
+        .locations
         .iter()
         .copied()
         .filter(|(h, _)| wanted.is_none_or(|id| id == h.id))
+        .collect();
+    // Сначала доступные узлы (не от батареи, без полноэкранной игры); если таких
+    // нет — любой, чтобы действие не зависало совсем.
+    let available: Vec<(&'a Host, &'a str)> = all
+        .iter()
+        .copied()
+        .filter(|(h, _)| h.profile.available())
+        .collect();
+    let pool = if available.is_empty() {
+        &all
+    } else {
+        &available
+    };
+    pool.iter()
+        .copied()
         .max_by(|(a, _), (b, _)| a.score().total_cmp(&b.score()))
 }
 fn processes<'a>(
@@ -214,6 +241,24 @@ fn open_folder(n: &Node, id: Target, path: String) -> Result<Update> {
     Ok(Update::Folder(id, path, rows))
 }
 impl Desktop {
+    pub(super) fn transferring(&self) -> bool {
+        self.space.transferring()
+    }
+    pub(super) fn attach(&mut self, frame: &eframe::Frame) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if self.active
+            && self.tab == 6
+            && self.space.bridge.is_none()
+            && let Ok(handle) = frame.window_handle()
+            && let RawWindowHandle::Win32(w) = handle.as_raw()
+        {
+            match ole::Bridge::new(w.hwnd.get()) {
+                Ok(bridge) => self.space.bridge = Some(bridge),
+                Err(e) => self.space.message = format!("OLE недоступен · {e}"),
+            }
+        }
+    }
+
     pub fn apply(&mut self, v: Update, status: &mut String) {
         match v {
             Update::Snapshot(data, errors) => {
@@ -311,7 +356,7 @@ impl Desktop {
                 } else if pin.is_some() {
                     "Закреплено"
                 } else {
-                    "Лучший балл по CPU (65%) и памяти (35%)"
+                    "Лучший балл по профилю узла"
                 };
                 ui.label(format!(
                     "{reason} · {} · CPU {:.0}% · свободно {:.1} ГиБ",
@@ -487,9 +532,9 @@ impl Desktop {
                                     dir: *dir,
                                 });
                             }
-                            if ui.small_button("Удалить…").clicked() {
+                            if ui.small_button("В корзину…").clicked() {
                                 self.pending =
-                                    Some(Action::Command(*id, Request::Delete(child.clone())))
+                                    Some(Action::Command(*id, Request::Recycle(child.clone())))
                             }
                             let name = Path::new(child)
                                 .file_name()
@@ -537,6 +582,9 @@ impl App {
     }
     pub(super) fn enter_desktop(&mut self, ctx: &egui::Context) {
         self.desk.active = true;
+        self.desk.tab = 6;
+        self.desk.space.windowed = false;
+        self.desk.space.refresh = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
         self.refresh_desktop();
     }
@@ -603,7 +651,9 @@ impl App {
         }
     }
     pub(super) fn desktop(&mut self, ctx: &egui::Context, n: &Node) {
-        let mut exit = !self.desk.view.typing() && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut exit = !self.desk.view.typing()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            && (self.desk.tab != 6 || self.desk.space.escape());
         let hosts = self.hosts();
         let online = self.remotes.iter().filter(|r| r.online).count();
         egui::TopBottomPanel::bottom("taskbar").show(ctx, |ui| {
@@ -612,20 +662,29 @@ impl App {
                 if ui.button("В окно · Esc").clicked() {
                     exit = true
                 }
-                for (i, name) in [
-                    "Пуск",
-                    "Проводник",
-                    "Процессы",
-                    "Ресурсы",
-                    "Окна",
-                    "Расчёты",
-                ]
-                .iter()
-                .enumerate()
-                {
-                    ui.selectable_value(&mut self.desk.tab, i, *name);
-                }
-                ui.label(format!("На связи {online}/{}", self.remotes.len()));
+                self.desk.space.bar(ui, &mut self.desk.tab, &hosts);
+                ui.menu_button(format!("●  {online}/{}", self.remotes.len()), |ui| {
+                    ui.colored_label(Color32::LIGHT_GREEN, format!("Этот ПК · {}", n.name));
+                    for r in &self.remotes {
+                        ui.colored_label(
+                            if r.online {
+                                Color32::LIGHT_GREEN
+                            } else {
+                                Color32::GRAY
+                            },
+                            format!(
+                                "{} · {} · {}",
+                                r.peer.addr,
+                                if r.online {
+                                    "на связи"
+                                } else {
+                                    "нет связи"
+                                },
+                                r.access
+                            ),
+                        );
+                    }
+                });
                 let mut t = windows_sys::Win32::Foundation::SYSTEMTIME::default();
                 unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t) };
                 ui.monospace(format!("{:02}:{:02}", t.wHour, t.wMinute));
@@ -636,10 +695,15 @@ impl App {
             self.desk.view.stop()
         }
         if exit {
+            self.desk.space.leave();
             self.desk.active = false;
             self.desk.pending = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
             return;
+        }
+        if self.desk.tab != 6 {
+            self.desk.space.suspend();
+            self.desk.space.bridge = None;
         }
         egui::TopBottomPanel::top("desktop_header").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -651,6 +715,7 @@ impl App {
                     )
                     .clicked()
                 {
+                    self.desk.space.refresh = true;
                     self.refresh_desktop()
                 }
                 ui.label(&self.status);
@@ -673,9 +738,22 @@ impl App {
             } else {
                 *self.desk.progress.lock().unwrap() = Default::default()
             }
+            if self.desk.tab == 6 {
+                self.desk.space.status(ui)
+            }
             incoming(ui, n);
         });
         egui::CentralPanel::default().show(ctx, |ui| {
+            if self.desk.tab == 6 && self.desk.pending.is_none() {
+                let env = work::Env {
+                    ctx,
+                    node: self.node.as_ref().unwrap(),
+                    hosts: &hosts,
+                    data: &self.desk.data,
+                };
+                self.desk.space.show(ui, &env);
+                return;
+            }
             egui::ScrollArea::vertical()
                 .id_salt(("workspace", self.desk.tab))
                 .show(ui, |ui| {
@@ -752,12 +830,14 @@ pub(crate) mod tests {
                 label: "A".into(),
                 load: 50.,
                 free: 4.,
+                profile: Default::default(),
             },
             Host {
                 id: remote,
                 label: "B".into(),
                 load: 50.,
                 free: 12.,
+                profile: Default::default(),
             },
         ];
         let snap = |name: &str, path: &str| Snapshot {
@@ -807,7 +887,7 @@ pub(crate) mod tests {
             .next()
             .unwrap()
             .clone();
-        for tab in 0..6 {
+        for tab in 0..7 {
             app.desk.tab = tab;
             let output = ctx.run(Default::default(), |ctx| app.render(ctx));
             assert!(!output.shapes.is_empty());

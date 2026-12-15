@@ -312,6 +312,37 @@ fn note(s: &Shared, msg: impl Into<String>) {
 }
 fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) -> Result<()> {
     s.lock().unwrap().split(p);
+    // Выбор исполнителя по профилю узла: не от батареи (без сети) и без
+    // полноэкранной игры.
+    let mut selected = vec![];
+    for &peer in peers {
+        let name = peer.map_or("Этот ПК".into(), |x| x.addr.to_string());
+        let ok = match peer {
+            None => n.stats.lock().unwrap().profile.available(),
+            // Профиль узла берём из кэша опроса Monitor (обновляется каждую
+            // секунду); лишний запрос здесь не делаем. Нет свежих данных —
+            // считаем узел доступным.
+            Some(x) => n
+                .peer_stats
+                .lock()
+                .unwrap()
+                .get(&x.key)
+                .is_none_or(|s| s.profile.available()),
+        };
+        if ok {
+            selected.push(peer);
+        } else {
+            note(
+                s,
+                format!("{name} пропущен · батарея без сети или полноэкранная игра"),
+            );
+        }
+    }
+    ensure!(
+        !selected.is_empty(),
+        "Все исполнители недоступны (батарея без сети или полноэкранная игра)"
+    );
+    let peers = &selected[..];
     // One outstanding chunk per worker. Idle workers remain available for failed leases.
     let ready = std::sync::Barrier::new(peers.len());
     note(s, "Подключение и подтверждение на выбранных узлах…");

@@ -1,12 +1,15 @@
-param([Parameter(Mandatory=$true)][UInt64]$Build)
+param(
+    [Parameter(Mandatory=$true)][UInt64]$Build,
+    [string]$TargetDir = 'target-v2'
+)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 $previous = $env:ONEPC_BUILD
 try {
     $env:ONEPC_BUILD = "$Build"
-    $exe = '.\target-v2\release\onepc-plus.exe'
+    $exe = Join-Path $TargetDir 'release\onepc-plus.exe'
     function Build-OnePcRelease {
-        cargo build --offline --locked --release --target-dir target-v2
+        cargo build --offline --locked --release --target-dir $TargetDir
         if ($LASTEXITCODE -ne 0) { throw 'Cargo build failed' }
     }
     if (-not (Test-Path -LiteralPath 'release.pub')) {

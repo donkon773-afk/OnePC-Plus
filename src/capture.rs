@@ -21,7 +21,7 @@ pub struct Window {
     pub pid: u32,
     pub title: String,
 }
-mod input;
+pub(crate) mod input;
 pub use input::{Button, Input};
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Options {
@@ -67,7 +67,7 @@ pub fn micros() -> u64 {
         .as_micros() as u64
 }
 pub const MAX: usize = 4096 * 2160 * 4;
-fn unlocked() -> bool {
+pub(crate) fn unlocked() -> bool {
     unsafe {
         let d = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
         if d.is_null() {
@@ -149,7 +149,7 @@ impl Window {
         );
         Ok((r.right as usize, r.bottom as usize))
     }
-    fn image(&self, flags: u32) -> Result<(usize, usize, Vec<u8>)> {
+    pub(crate) fn image(&self, flags: u32) -> Result<(usize, usize, Vec<u8>)> {
         let (w, h) = self.dimensions()?;
         let window = self.target()?;
         unsafe {
@@ -195,7 +195,7 @@ impl Drop for Banner {
     }
 }
 impl Banner {
-    fn start() -> Result<Self> {
+    pub(crate) fn start() -> Result<Self> {
         Self::show(false)
     }
     pub(crate) fn show(mode: bool) -> Result<Self> {
