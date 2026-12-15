@@ -37,6 +37,7 @@ pub struct Prompt {
 }
 pub struct Node {
     pub updates: crate::update::Updates,
+    pub integration: crate::integration::Integration,
     pub selected_ip: Option<std::net::Ipv4Addr>,
     pub id: Identity,
     recent: Mutex<HashMap<Key, Instant>>,
@@ -123,6 +124,7 @@ impl Node {
             .open(profile.join("audit.log"))?;
         let node = Arc::new(Self {
             updates: crate::update::Updates::new(profile, &settings)?,
+            integration: crate::integration::Integration::new()?,
             selected_ip: selected,
             recent: Mutex::default(),
             id: Identity::load(addr, nets, &settings),
@@ -147,6 +149,7 @@ impl Node {
             tool: Mutex::default(),
         });
         node.audit(&format!("Старт {addr}"))?;
+        crate::integration_http::start_server(&node)?;
         let weak = Arc::downgrade(&node);
         thread::spawn(move || {
             let mut meter = Meter::new();
@@ -196,6 +199,7 @@ impl Node {
         let _settings = self.settings.lock().unwrap();
         self.mode.stop(None);
         self.stopped.store(true, Ordering::Release);
+        self.integration.shutdown();
         self.grants.lock().unwrap().clear();
         self.prompts.lock().unwrap().clear();
     }
@@ -254,6 +258,17 @@ impl Node {
                 .unwrap()
                 .insert(key, (device.access, device.peer.addr.to_string()));
         }
+        drop(s);
+        if let Some(dev_json) = self.build_peer_device_json(key) {
+            self.integration.emit(
+                "device_added",
+                serde_json::json!({
+                    "device_id": code(&key),
+                    "device": dev_json,
+                }),
+                false,
+            );
+        }
         Ok(())
     }
     pub(crate) fn epoch(&self, key: Key) -> usize {
@@ -275,12 +290,26 @@ impl Node {
         update.owners.retain(|o| o.peer != key);
         update.incoming.retain(|d| d.peer.key != key);
         update.outgoing.retain(|d| d.peer.key != key);
+        update.link_allowed_peers.retain(|k| k != &key);
+        self.integration
+            .cancel_jobs_for_device(key, "trust_revoked");
+        self.integration.set_workload(key, None);
+        self.integration.remotes.lock().unwrap().remove(&key);
         self.prompts.lock().unwrap().retain(|q| q.key != key);
         let log = self.audit(&format!("Отзыв {}", code(&key)));
         update
             .save(&self.profile)
             .context("Отзыв не записан на диск. Повторите перед выходом")?;
         *s = update;
+        drop(s);
+        self.integration.emit(
+            "device_removed",
+            serde_json::json!({
+                "device_id": code(&key),
+                "reason": "trust_revoked",
+            }),
+            false,
+        );
         log
     }
     #[cfg(test)]
@@ -317,6 +346,14 @@ impl Node {
             Request::Batch(_) => "Очередь расчётов".into(),
             Request::Console(exe, args) => format!("Console({exe:?}, {} арг.)", args.len()),
             Request::Run(exe, args) => format!("Run({exe:?}, {} арг.)", args.len()),
+            Request::LinkState => "LinkState".into(),
+            Request::LinkStartAgent(mode, wait) => {
+                format!("LinkStartAgent({mode:?}, wait={wait}s)")
+            }
+            Request::LinkDeploy(spec) => {
+                format!("LinkDeploy({}, {})", spec.action, spec.channel)
+            }
+            Request::LinkActivity(n) => format!("LinkActivity(active={})", n.active),
             _ => crate::cas_net::describe(r).unwrap_or_else(|| format!("{r:?}")),
         }
     }
@@ -353,6 +390,12 @@ impl Node {
             Request::Batch(plan) => format!(
                 "Разрешить обработку очереди до отключения? Только доверенные данные и программы.\n{plan:?}"
             ),
+            Request::LinkDeploy(spec) => format!(
+                "Установить/обновить BlackFox Link (действие: {}, канал: {}, версия: {})? Пакет будет проверен подписью владельца Ed25519.",
+                spec.action,
+                spec.channel,
+                spec.target_version.as_deref().unwrap_or("последняя")
+            ),
             _ => format!("{r:?}"),
         };
         let mut queue = self.prompts.lock().unwrap();
@@ -384,7 +427,7 @@ impl Node {
         }
         let label = format!("{} {}", addr.ip(), code(&key));
         let unified = matches!(r, Request::Unified);
-        let polling = matches!(r, Request::Monitor);
+        let polling = matches!(r, Request::Monitor | Request::LinkState);
         if !polling {
             self.audit(&format!("{label} {}", Self::describe(&r)))?;
         }
@@ -425,7 +468,13 @@ impl Node {
             ensure!(access().is_some(), "Сначала сопряжение");
             if polling {
                 self.recent.lock().unwrap().insert(key, Instant::now());
+                if matches!(r, Request::LinkState) {
+                    return self.handle_link_rpc(key, addr, r);
+                }
                 return Ok(Reply::Stats(self.stats.lock().unwrap().clone()));
+            }
+            if matches!(r, Request::LinkActivity(_)) {
+                return self.handle_link_rpc(key, addr, r);
             }
             if matches!(r, Request::Unified) {
                 return self.receive_mode(c, addr);
@@ -467,6 +516,9 @@ impl Node {
                 Request::VideoTools => {
                     crate::pool::tools()?;
                     return Ok(Reply::Ready);
+                }
+                Request::LinkStartAgent(..) | Request::LinkDeploy(_) => {
+                    return self.handle_link_rpc(key, addr, r);
                 }
                 Request::Control(..) | Request::Windows | Request::Batch(_) => {
                     if let Request::Control(w, _) = &r {

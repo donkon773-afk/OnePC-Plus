@@ -138,6 +138,23 @@ impl App {
             release::VERSION
         ));
         ui.horizontal_wrapped(|ui| {
+            let mut allow_self = n.allow_link_self();
+            if ui
+                .checkbox(
+                    &mut allow_self,
+                    "Разрешить BlackFox Link использовать этот ПК для нейросетей",
+                )
+                .changed()
+                && let Err(e) = n.set_allow_link_self(allow_self)
+            {
+                self.status = e.to_string();
+            }
+            let api_port = n.integration.port();
+            if api_port > 0 {
+                ui.small(format!("API интеграции: 127.0.0.1:{api_port}"));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
             let mut auto = n.updates.auto.load(std::sync::atomic::Ordering::Relaxed);
             if ui.checkbox(&mut auto, "Обновлять автоматически").changed()
                 && let Err(e) = n.set_auto(auto)
@@ -224,6 +241,50 @@ impl App {
                 }
                 if let Some(d) = outgoing.iter().find(|d| d.peer.key == p.key) {
                     ui.label(format!("Доступ к удалённому ПК · {}", level(d.access)));
+                }
+                if grant.is_some() || outgoing.iter().any(|d| d.peer.key == p.key) {
+                    let mut allow_peer = n.allow_link_peer_local(p.key);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .checkbox(
+                                &mut allow_peer,
+                                "Разрешить BlackFox Link использовать устройство для нейросетей",
+                            )
+                            .changed()
+                            && let Err(e) = n.set_allow_link_peer(p.key, allow_peer)
+                        {
+                            self.status = e.to_string();
+                        }
+                        let remote_link = n
+                            .integration
+                            .remotes
+                            .lock()
+                            .unwrap()
+                            .get(&p.key)
+                            .and_then(|r| r.link.clone());
+                        if allow_peer && !remote_link.as_ref().is_some_and(|l| l.allow_link) {
+                            ui.small("Включите также на удалённом ПК");
+                        } else if let Some(l) = remote_link
+                            && l.agent_running
+                        {
+                            ui.colored_label(
+                                Color32::LIGHT_GREEN,
+                                format!(
+                                    "Агент Link активен ({})",
+                                    l.link_version.as_deref().unwrap_or("OK")
+                                ),
+                            );
+                        }
+                    });
+                    if let Some(w) = n.integration.active_workload(p.key) {
+                        ui.colored_label(
+                            Color32::from_rgb(255, 200, 90),
+                            format!(
+                                "● BlackFox Link нагружает устройство: {} · {} {}",
+                                w.engine, w.model_label, w.layers
+                            ),
+                        );
+                    }
                 }
                 if n.mutual(p.key) {
                     self.mode_panel(ui, n, p);

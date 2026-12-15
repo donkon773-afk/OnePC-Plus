@@ -140,6 +140,14 @@ impl Identity {
                 .prologue(b"OnePC Plus/update/1"),
         )
     }
+    pub fn update_v2_channel(&self, stream: TcpStream, target: Option<Key>) -> Result<Channel> {
+        self.session(
+            stream,
+            target,
+            Builder::new("Noise_IK_25519_ChaChaPoly_SHA256".parse()?)
+                .prologue(b"OnePC Plus/update/2"),
+        )
+    }
     fn session(
         &self,
         mut stream: TcpStream,

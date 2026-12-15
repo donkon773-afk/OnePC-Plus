@@ -69,6 +69,10 @@ impl Manifest {
     }
 }
 
+fn parse_flag(args: &[String], name: &str) -> Option<String> {
+    args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone())
+}
+
 fn command(sign: bool) -> Result<()> {
     let dir = Path::new(".release-key");
     let path = dir.join("owner.dpapi");
@@ -100,6 +104,72 @@ fn command(sign: bool) -> Result<()> {
         return Ok(());
     }
     ensure!(public == PUBLIC, "Пересоберите с release.pub владельца");
+    let args: Vec<String> = env::args().skip(2).collect();
+    if let Some(release_dir) = parse_flag(&args, "--dir") {
+        let product =
+            parse_flag(&args, "--product").unwrap_or_else(|| crate::update_v2::PRODUCT_LINK.into());
+        let channel = parse_flag(&args, "--channel")
+            .unwrap_or_else(|| crate::update_v2::CHANNEL_STABLE.into());
+        let version = parse_flag(&args, "--version").unwrap_or_else(|| VERSION.into());
+        let seq: u64 = parse_flag(&args, "--seq")
+            .as_deref()
+            .unwrap_or("1")
+            .parse()
+            .context("Неверный --seq")?;
+        let ttl_days: u64 = parse_flag(&args, "--ttl-days")
+            .as_deref()
+            .unwrap_or(if channel == crate::update_v2::CHANNEL_BETA {
+                "30"
+            } else {
+                "90"
+            })
+            .parse()
+            .context("Неверный --ttl-days")?;
+        let entrypoint = parse_flag(&args, "--entrypoint").unwrap_or_else(|| {
+            if product == crate::update_v2::PRODUCT_LINK {
+                "bflink.exe".into()
+            } else {
+                "onepc-plus.exe".into()
+            }
+        });
+        let layout = parse_flag(&args, "--layout").unwrap_or_else(|| {
+            if product == crate::update_v2::PRODUCT_LINK {
+                "directory".into()
+            } else {
+                "single_exe".into()
+            }
+        });
+        let dir_path = Path::new(&release_dir);
+        let signed = crate::update_v2::build_signed_manifest_from_dir(
+            dir_path,
+            &product,
+            &channel,
+            &version,
+            seq,
+            1,
+            ttl_days.saturating_mul(86_400),
+            &layout,
+            &entrypoint,
+            "ready_file_v1",
+            None,
+        )?;
+        let manifest_v2 = crate::update_v2::ManifestV2::sign(&key, signed)?;
+        let root = crate::update_v2::RootV2::bootstrap_from_public(PUBLIC)?;
+        crate::update_v2::verify_manifest(
+            &root,
+            None,
+            &manifest_v2,
+            &product,
+            &channel,
+            crate::update_v2::unix_now(),
+            crate::update_v2::VerifyMode::CacheOnly,
+        )?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir_path)?;
+        tmp.write_all(&serde_json::to_vec_pretty(&manifest_v2)?)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(dir_path.join("manifest.v2.json"))?;
+        return Ok(());
+    }
     let exe = env::args_os().nth(2).context("Укажите путь к EXE")?;
     let exe = Path::new(&exe);
     ensure!(fs::metadata(exe)?.len() <= MAX as u64);
@@ -110,10 +180,56 @@ fn command(sign: bool) -> Result<()> {
     );
     let m = Manifest::sign(&key, VERSION, &data);
     m.verify(PUBLIC)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(exe.canonicalize()?.parent().unwrap())?;
+    let parent = exe.canonicalize()?.parent().unwrap().to_path_buf();
+    let mut tmp = tempfile::NamedTempFile::new_in(&parent)?;
     tmp.write_all(&serde_json::to_vec(&m)?)?;
     tmp.as_file().sync_all()?;
     tmp.persist(exe.with_extension("exe.sig"))?;
+
+    // Also emit manifest.v2.json alongside the legacy v1 .sig for \xffUP2 peers.
+    let (_, build_num) = number(VERSION)?;
+    let seq = parse_flag(&args, "--seq")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or_else(|| build_num.max(1));
+    let channel =
+        parse_flag(&args, "--channel").unwrap_or_else(|| crate::update_v2::CHANNEL_STABLE.into());
+    let ttl_sec = if channel == crate::update_v2::CHANNEL_BETA {
+        crate::update_v2::DEFAULT_BETA_TTL_SEC
+    } else {
+        crate::update_v2::DEFAULT_STABLE_TTL_SEC
+    };
+    let exe_name = exe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("onepc-plus.exe")
+        .to_owned();
+    let now = crate::update_v2::unix_now();
+    let signed_v2 = crate::update_v2::SignedManifest {
+        product: crate::update_v2::PRODUCT_ONEPC.into(),
+        platform: crate::update_v2::PLATFORM_WIN_X64.into(),
+        channel,
+        version: VERSION.into(),
+        release_seq: seq,
+        root_version: 1,
+        issued_at_unix: now,
+        expires_at_unix: now.saturating_add(ttl_sec),
+        min_upgradable_version: None,
+        install_layout: "single_exe".into(),
+        entrypoint: exe_name.clone(),
+        ready_check: "ready_file_v1".into(),
+        files: vec![crate::update_v2::FileEntry {
+            path: exe_name,
+            role: "main_exe".into(),
+            size: data.len() as u64,
+            sha256: crate::update_v2::hex_lower(&Sha256::digest(&data)),
+        }],
+        total_size: data.len() as u64,
+    };
+    let manifest_v2 = crate::update_v2::ManifestV2::sign(&key, signed_v2)?;
+    let mut tmp_v2 = tempfile::NamedTempFile::new_in(&parent)?;
+    tmp_v2.write_all(&serde_json::to_vec_pretty(&manifest_v2)?)?;
+    tmp_v2.as_file().sync_all()?;
+    tmp_v2.persist(parent.join("manifest.v2.json"))?;
     Ok(())
 }
 pub fn cli() {
