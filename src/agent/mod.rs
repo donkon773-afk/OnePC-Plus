@@ -13,6 +13,7 @@ pub mod profiles;
 pub mod run;
 pub mod tools;
 pub mod ui;
+pub mod window;
 
 #[cfg(test)]
 mod tests;

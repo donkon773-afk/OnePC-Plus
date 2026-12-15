@@ -39,9 +39,9 @@ mod unified;
 mod update;
 mod update_v2;
 mod video;
+mod view;
 #[allow(dead_code)]
 mod voice;
-mod view;
 mod wgc;
 mod wire;
 
@@ -78,6 +78,7 @@ type Message = anyhow::Result<Event>;
 struct App {
     mode_ui: unified::Panel,
     ai_ui: agent::ui::ProfilesPanel,
+    agent_win: agent::window::AgentWindow,
     first_frame: bool,
     desk: desktop::Desktop,
     interfaces: Vec<(std::net::Ipv4Addr, u8)>,
@@ -118,6 +119,7 @@ impl App {
         Self {
             mode_ui: Default::default(),
             ai_ui: Default::default(),
+            agent_win: Default::default(),
             first_frame: true,
             desk: Default::default(),
             interfaces: interfaces(),
@@ -678,6 +680,7 @@ impl App {
                         "Вычисления",
                         "Нейросети",
                         "Журнал",
+                        "Агент",
                     ]
                     .iter()
                     .enumerate()
@@ -711,6 +714,11 @@ impl App {
                     self.request(p, r);
                 }
             });
+            return;
+        }
+        if self.tab == 7 {
+            // Окно агента ведёт собственную прокрутку журнала и поле ввода внизу.
+            self.agent_win.render(ui, &n, Some(n.clone()));
             return;
         }
         egui::ScrollArea::vertical()

@@ -91,7 +91,11 @@ pub fn prepare(name: &str, bytes: Vec<u8>) -> Result<Prepared> {
             "вложение «{name}» больше 1 МиБ ({} байт)",
             bytes.len()
         );
-        let delim = if ext == "tsv" { '\t' } else { sniff_delimiter(&text) };
+        let delim = if ext == "tsv" {
+            '\t'
+        } else {
+            sniff_delimiter(&text)
+        };
         let rows = parse_csv(&text, delim);
         return Ok(Prepared {
             name: name.to_string(),
@@ -364,7 +368,10 @@ fn zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     let mut out = Vec::with_capacity(count);
     let mut p = cd_off;
     for _ in 0..count {
-        ensure!(p + 46 <= bytes.len() && &bytes[p..p + 4] == b"PK\x01\x02", "битая central directory");
+        ensure!(
+            p + 46 <= bytes.len() && &bytes[p..p + 4] == b"PK\x01\x02",
+            "битая central directory"
+        );
         let method = u16::from_le_bytes([bytes[p + 10], bytes[p + 11]]);
         let csize = u32::from_le_bytes(bytes[p + 20..p + 24].try_into().unwrap()) as usize;
         let uncomp = u32::from_le_bytes(bytes[p + 24..p + 28].try_into().unwrap()) as usize;
@@ -372,15 +379,24 @@ fn zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
         let elen = u16::from_le_bytes([bytes[p + 30], bytes[p + 31]]) as usize;
         let clen = u16::from_le_bytes([bytes[p + 32], bytes[p + 33]]) as usize;
         let local = u32::from_le_bytes(bytes[p + 42..p + 46].try_into().unwrap()) as usize;
-        ensure!(p + 46 + nlen <= bytes.len(), "битая central directory (имя)");
+        ensure!(
+            p + 46 + nlen <= bytes.len(),
+            "битая central directory (имя)"
+        );
         let name = String::from_utf8_lossy(&bytes[p + 46..p + 46 + nlen]).to_string();
         p += 46 + nlen + elen + clen;
         // Локальный заголовок: там свои длины имени/extra.
-        ensure!(local + 30 <= bytes.len() && &bytes[local..local + 4] == b"PK\x03\x04", "битой local header");
+        ensure!(
+            local + 30 <= bytes.len() && &bytes[local..local + 4] == b"PK\x03\x04",
+            "битой local header"
+        );
         let lnlen = u16::from_le_bytes([bytes[local + 26], bytes[local + 27]]) as usize;
         let lelen = u16::from_le_bytes([bytes[local + 28], bytes[local + 29]]) as usize;
         let data_start = local + 30 + lnlen + lelen;
-        ensure!(data_start + csize <= bytes.len(), "данные zip за пределами файла");
+        ensure!(
+            data_start + csize <= bytes.len(),
+            "данные zip за пределами файла"
+        );
         let raw = &bytes[data_start..data_start + csize];
         let data = match method {
             0 => raw.to_vec(),
@@ -410,7 +426,8 @@ fn xml_unescape(s: &str) -> String {
                     "quot" => "\"".to_string(),
                     "apos" => "'".to_string(),
                     _ => {
-                        if let Some(num) = ent.strip_prefix("#x").or_else(|| ent.strip_prefix("#X")) {
+                        if let Some(num) = ent.strip_prefix("#x").or_else(|| ent.strip_prefix("#X"))
+                        {
                             u32::from_str_radix(num, 16)
                                 .ok()
                                 .and_then(char::from_u32)
@@ -529,7 +546,10 @@ fn parse_sheet(xml: &str, shared: &[String]) -> Vec<Vec<String>> {
                 continue;
             }
             let (inner, next) = match rest[inner_start..].find("</c>") {
-                Some(e) => (&rest[inner_start..inner_start + e], &rest[inner_start + e + 4..]),
+                Some(e) => (
+                    &rest[inner_start..inner_start + e],
+                    &rest[inner_start + e + 4..],
+                ),
                 None => break,
             };
             let r = xml_attr(open_tag, "r").unwrap_or_default();
@@ -572,7 +592,12 @@ fn parse_sheet(xml: &str, shared: &[String]) -> Vec<Vec<String>> {
 
 fn xlsx_to_markdown(bytes: &[u8]) -> Result<String> {
     let entries = zip_entries(bytes).context("чтение xlsx (zip)")?;
-    let get = |name: &str| entries.iter().find(|(n, _)| n == name).map(|(_, d)| d.clone());
+    let get = |name: &str| {
+        entries
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, d)| d.clone())
+    };
     let shared_xml = get("xl/sharedStrings.xml").unwrap_or_default();
     let shared = parse_shared_strings(&String::from_utf8_lossy(&shared_xml));
     let sheet_name = entries
