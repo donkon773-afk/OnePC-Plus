@@ -656,6 +656,20 @@ impl Node {
                 Ok(reply) => return Ok(reply),
                 Err(r) => r,
             };
+            // Команды и правки агента на этом ПК — как Console/Write: вне режима единого
+            // компьютера владелец подтверждает каждую (режимы доступа агента действуют только
+            // на стороне того, кто его запустил, и не заменяют согласия владельца этого ПК).
+            if session.is_none()
+                && matches!(
+                    r,
+                    Request::AgentShell { .. }
+                        | Request::AgentWriteFile { .. }
+                        | Request::AgentEditFile { .. }
+                        | Request::AgentRollback { .. }
+                )
+            {
+                self.ask(key, addr.to_string(), &r)?;
+            }
             let r = match crate::agent::tools::serve_agent_rpc(self, c, r, &check, key, addr)? {
                 Ok(reply) => return Ok(reply),
                 Err(r) => r,
