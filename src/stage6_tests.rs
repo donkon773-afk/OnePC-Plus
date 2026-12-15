@@ -35,8 +35,16 @@ fn wav_header_fields() {
     assert_eq!(u16::from_le_bytes(h[20..22].try_into().unwrap()), 1, "PCM");
     assert_eq!(u16::from_le_bytes(h[22..24].try_into().unwrap()), 1, "моно");
     assert_eq!(u32::from_le_bytes(h[24..28].try_into().unwrap()), 16_000);
-    assert_eq!(u32::from_le_bytes(h[28..32].try_into().unwrap()), 32_000, "байт/сек");
-    assert_eq!(u16::from_le_bytes(h[32..34].try_into().unwrap()), 2, "выравнивание");
+    assert_eq!(
+        u32::from_le_bytes(h[28..32].try_into().unwrap()),
+        32_000,
+        "байт/сек"
+    );
+    assert_eq!(
+        u16::from_le_bytes(h[32..34].try_into().unwrap()),
+        2,
+        "выравнивание"
+    );
     assert_eq!(u16::from_le_bytes(h[34..36].try_into().unwrap()), 16, "бит");
     assert_eq!(&h[36..40], b"data");
     assert_eq!(u32::from_le_bytes(h[40..44].try_into().unwrap()), 32_000);
@@ -132,12 +140,24 @@ fn transcribe_via_fake_whisper_server() -> Result<()> {
     assert_eq!(text, "привет, мир");
     let req = captured.lock().unwrap().clone();
     let req_str = String::from_utf8_lossy(&req);
-    assert!(req_str.contains("POST /v1/audio/transcriptions HTTP/1.1"), "путь запроса");
-    assert!(req_str.contains("multipart/form-data; boundary="), "multipart");
-    assert!(req_str.contains("name=\"file\"; filename=\"audio.wav\""), "поле file");
+    assert!(
+        req_str.contains("POST /v1/audio/transcriptions HTTP/1.1"),
+        "путь запроса"
+    );
+    assert!(
+        req_str.contains("multipart/form-data; boundary="),
+        "multipart"
+    );
+    assert!(
+        req_str.contains("name=\"file\"; filename=\"audio.wav\""),
+        "поле file"
+    );
     assert!(req_str.contains("name=\"model\""), "поле model");
     assert!(req_str.contains("whisper-1"), "значение model");
-    assert!(req_str.contains("Authorization: Bearer test-key-123"), "ключ в заголовке");
+    assert!(
+        req_str.contains("Authorization: Bearer test-key-123"),
+        "ключ в заголовке"
+    );
     assert!(req.windows(4).any(|w| w == b"RIFF"), "WAV в теле запроса");
     Ok(())
 }
@@ -169,10 +189,19 @@ fn transcribe_error_does_not_leak_key() -> Result<()> {
     let msg = format!("{err}");
     let dbg = format!("{err:?}");
     assert!(msg.contains("500"), "в ошибке есть статус: {msg}");
-    assert!(!msg.contains("test-key-123"), "ключ не в сообщении об ошибке");
-    assert!(!dbg.contains("test-key-123"), "ключ не в debug-формате ошибки");
+    assert!(
+        !msg.contains("test-key-123"),
+        "ключ не в сообщении об ошибке"
+    );
+    assert!(
+        !dbg.contains("test-key-123"),
+        "ключ не в debug-формате ошибки"
+    );
     let how_dbg = format!("{how:?}");
-    assert!(!how_dbg.contains("test-key-123"), "ключ не в Debug Transcriber");
+    assert!(
+        !how_dbg.contains("test-key-123"),
+        "ключ не в Debug Transcriber"
+    );
     Ok(())
 }
 
@@ -229,18 +258,21 @@ fn attach_csv_to_markdown() -> Result<()> {
     // 200 строк таблицы: заголовок + кавычочная + row0..row197
     assert!(t.contains("row197"), "200-я строка на месте");
     assert!(!t.contains("row198"), "201-я строка обрезана");
-    assert!(t.contains("всего строк: 302"), "примечание о числе строк: {t}");
+    assert!(
+        t.contains("всего строк: 302"),
+        "примечание о числе строк: {t}"
+    );
     Ok(())
 }
 
 #[test]
 fn attach_csv_quoted_newline_and_comma() -> Result<()> {
-    let p = attach::prepare(
-        "x.csv",
-        "\"a\nb, c\";2\nplain;3\n".as_bytes().to_vec(),
-    )?;
+    let p = attach::prepare("x.csv", "\"a\nb, c\";2\nplain;3\n".as_bytes().to_vec())?;
     let t = p.text.unwrap();
-    assert!(t.contains("a b, c"), "перевод строки внутри кавычек заменён пробелом: {t}");
+    assert!(
+        t.contains("a b, c"),
+        "перевод строки внутри кавычек заменён пробелом: {t}"
+    );
     Ok(())
 }
 
@@ -251,7 +283,11 @@ fn crc32(data: &[u8]) -> u32 {
     for i in 0..256u32 {
         let mut c = i;
         for _ in 0..8 {
-            c = if c & 1 != 0 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
         table[i as usize] = c;
     }
@@ -376,7 +412,10 @@ fn attach_png_and_jpeg() -> Result<()> {
     png.extend_from_slice(&[8, 6, 0, 0, 0]);
     let p = attach::prepare("pic.png", png)?;
     assert_eq!(p.mime, "image/png");
-    assert!(p.text.as_deref().unwrap().contains("640×480"), "размер: {p:?}");
+    assert!(
+        p.text.as_deref().unwrap().contains("640×480"),
+        "размер: {p:?}"
+    );
     // минимальный JPEG: SOI + SOF0
     let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xC0];
     jpg.extend_from_slice(&17u16.to_be_bytes());
@@ -385,7 +424,10 @@ fn attach_png_and_jpeg() -> Result<()> {
     jpg.extend_from_slice(&1920u16.to_be_bytes());
     let p = attach::prepare("photo.jpg", jpg)?;
     assert_eq!(p.mime, "image/jpeg");
-    assert!(p.text.as_deref().unwrap().contains("1920×1080"), "размер: {p:?}");
+    assert!(
+        p.text.as_deref().unwrap().contains("1920×1080"),
+        "размер: {p:?}"
+    );
     Ok(())
 }
 

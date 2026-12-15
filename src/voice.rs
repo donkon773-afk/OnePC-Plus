@@ -28,11 +28,14 @@ use windows::{
         Media::Audio::{
             AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
             AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, IAudioCaptureClient, IAudioClient,
-            IMMDeviceEnumerator, MMDeviceEnumerator, WAVEFORMATEX, WAVE_FORMAT_PCM, eCapture,
+            IMMDeviceEnumerator, MMDeviceEnumerator, WAVE_FORMAT_PCM, WAVEFORMATEX, eCapture,
             eConsole,
         },
         System::{
-            Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx},
+            Com::{
+                CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoIncrementMTAUsage,
+                CoInitializeEx,
+            },
             Threading::{CreateEventW, WaitForSingleObject},
             WinRT::{RO_INIT_MULTITHREADED, RoInitialize},
         },
@@ -115,11 +118,14 @@ fn record(stop: Arc<AtomicBool>, ready: mpsc::Sender<Result<()>>) -> Result<Vec<
         // COM живёт в этом потоке; RPC_E_CHANGED_MODE не страшен.
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).context("MMDeviceEnumerator")?;
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .context("MMDeviceEnumerator")?;
         let device = enumerator
             .GetDefaultAudioEndpoint(eCapture, eConsole)
             .context("GetDefaultAudioEndpoint: микрофон по умолчанию не найден")?;
-        let client: IAudioClient = device.Activate(CLSCTX_ALL, None).context("Activate IAudioClient")?;
+        let client: IAudioClient = device
+            .Activate(CLSCTX_ALL, None)
+            .context("Activate IAudioClient")?;
         let format = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_PCM as u16,
             nChannels: CHANNELS,
@@ -140,11 +146,17 @@ fn record(stop: Arc<AtomicBool>, ready: mpsc::Sender<Result<()>>) -> Result<Vec<
                 None,
             )
             .context("IAudioClient::Initialize: 16 кГц моно PCM16 не принято устройством")?;
-        let capture: IAudioCaptureClient = client.GetService().context("GetService IAudioCaptureClient")?;
+        let capture: IAudioCaptureClient = client
+            .GetService()
+            .context("GetService IAudioCaptureClient")?;
         let event = CreateEventW(None, true, false, None).context("CreateEventW")?;
         client.SetEventHandle(event).context("SetEventHandle")?;
         let init = client.Start().context("IAudioClient::Start");
-        let _ = ready.send(init.as_ref().map(|_| ()).map_err(|e| anyhow::anyhow!("{e}")));
+        let _ = ready.send(
+            init.as_ref()
+                .map(|_| ())
+                .map_err(|e| anyhow::anyhow!("{e}")),
+        );
         if let Err(e) = init {
             let _ = client.Stop();
             let _ = CloseHandle(event);
@@ -246,7 +258,10 @@ impl std::fmt::Debug for Transcriber {
                 write!(f, "Windows {{ language: {language:?} }}")
             }
             Transcriber::Api { base, model, .. } => {
-                write!(f, "Api {{ base: {base:?}, model: {model:?}, key: <не выводится> }}")
+                write!(
+                    f,
+                    "Api {{ base: {base:?}, model: {model:?}, key: <не выводится> }}"
+                )
             }
         }
     }
@@ -264,8 +279,13 @@ pub fn transcribe(wav_bytes: &[u8], how: &Transcriber) -> Result<String> {
             let ep = endpoint(base)?;
             let boundary = new_boundary();
             let body = multipart_body(&boundary, wav_bytes, model);
-            let (status, resp) =
-                http_post(&ep, "/audio/transcriptions", &boundary, &body, key.as_deref())?;
+            let (status, resp) = http_post(
+                &ep,
+                "/audio/transcriptions",
+                &boundary,
+                &body,
+                key.as_deref(),
+            )?;
             if !(200..300).contains(&status) {
                 // В сообщении только статус и тело ответа сервера; заголовки запроса
                 // (а с ними и ключ) сюда не попадают.
@@ -303,7 +323,10 @@ pub(crate) fn endpoint(base: &str) -> Result<Endpoint> {
         Some(i) => (&rest[..i], rest[i..].to_string()),
         None => (rest, String::new()),
     };
-    ensure!(!authority.contains('@'), "userinfo в адресе не поддерживается");
+    ensure!(
+        !authority.contains('@'),
+        "userinfo в адресе не поддерживается"
+    );
     let (host, port) = match authority.rsplit_once(':') {
         Some((h, p)) if !h.is_empty() && p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => {
             (h.to_string(), p.parse::<u16>().context("порт")?)
@@ -390,7 +413,9 @@ fn http_post(
     let mut conn: Conn = if ep.tls {
         let connector = native_tls::TlsConnector::new().context("TLS connector")?;
         Conn::Tls(Box::new(
-            connector.connect(&ep.host, stream).context("TLS handshake")?,
+            connector
+                .connect(&ep.host, stream)
+                .context("TLS handshake")?,
         ))
     } else {
         Conn::Plain(stream)
@@ -398,7 +423,11 @@ fn http_post(
     let req_path = format!("{}{path}", ep.prefix);
     let mut req = Vec::with_capacity(body.len() + 512);
     req.extend_from_slice(
-        format!("POST {req_path} HTTP/1.1\r\nHost: {}:{}\r\n", ep.host, ep.port).as_bytes(),
+        format!(
+            "POST {req_path} HTTP/1.1\r\nHost: {}:{}\r\n",
+            ep.host, ep.port
+        )
+        .as_bytes(),
     );
     if let Some(k) = key {
         req.extend_from_slice(format!("Authorization: Bearer {k}\r\n").as_bytes());
@@ -455,7 +484,10 @@ fn read_response(conn: &mut Conn) -> Result<(u16, Vec<u8>)> {
         .unwrap_or(false);
     if chunked {
         body = dechunk(conn, &mut body)?;
-    } else if let Some(cl) = headers.get("content-length").and_then(|v| v.parse::<usize>().ok()) {
+    } else if let Some(cl) = headers
+        .get("content-length")
+        .and_then(|v| v.parse::<usize>().ok())
+    {
         while body.len() < cl {
             ensure!(body.len() <= MAX_RESPONSE_BYTES, "ответ слишком большой");
             let n = conn.read(&mut chunk).context("чтение тела ответа")?;
@@ -563,8 +595,7 @@ pub fn winrt_language_available(tag_prefix: &str) -> bool {
         .map(|ls| {
             ls.iter().any(|t| {
                 let t = t.to_ascii_lowercase();
-                t == tag_prefix
-                    || t.starts_with(&format!("{tag_prefix}-"))
+                t == tag_prefix || t.starts_with(&format!("{tag_prefix}-"))
             })
         })
         .unwrap_or(false)
