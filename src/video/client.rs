@@ -109,16 +109,24 @@ impl Stats {
         text
     }
 }
+pub enum Output<'a> {
+    Native,
+    Bench,
+    Embedded(&'a mut dyn FnMut(crate::egui::ColorImage)),
+}
 pub fn run(
     id: &Identity,
     mut c: Channel,
     target: &Target,
     o: Options,
     use_udp: bool,
-    bench: bool,
+    mut output: Output<'_>,
     mut status: impl FnMut(&str) -> Option<Vec<Input>>,
 ) -> Result<Stats> {
     let desktop = target.is_desktop();
+    let bench = matches!(output, Output::Bench);
+    let embedded = matches!(output, Output::Embedded(_));
+    ensure!(!embedded || !desktop);
     c.read_timeout(5)?;
     let link = if use_udp {
         id.video_socket(&mut c, true)?
@@ -155,7 +163,11 @@ pub fn run(
         }
     });
     c.put(&Control::Input(micros(), vec![Input::Heartbeat]))?;
-    let mut window = native::Viewer::new(desktop, bench)?;
+    let mut window = if embedded {
+        None
+    } else {
+        Some(native::Viewer::new(desktop, bench)?)
+    };
     let (dev, ctx) = wgc::device()?;
     let mut display: Option<decode::Display> = None;
     let mut decoder: Option<decode::Decoder> = None;
@@ -180,10 +192,12 @@ pub fn run(
         let Some(shortcut) = status(&title) else {
             break;
         };
-        if desktop && !bench && !shortcut.is_empty() {
+        if (desktop || embedded) && !bench && !shortcut.is_empty() {
             c.put(&Control::Input(micros(), shortcut))?;
         }
-        if !window.pump(|m| if bench { Ok(()) } else { c.put(&m) })? {
+        if let Some(window) = &mut window
+            && !window.pump(|m| if bench { Ok(()) } else { c.put(&m) })?
+        {
             break;
         }
         if pulse.elapsed() >= Duration::from_millis(100) {
@@ -197,7 +211,9 @@ pub fn run(
                     continue;
                 }
                 Packet::Text(s) => {
-                    window.receive_text(s)?;
+                    if desktop && let Some(window) = &mut window {
+                        window.receive_text(s)?;
+                    }
                     continue;
                 }
                 Packet::Lost(n) => {
@@ -265,7 +281,10 @@ pub fn run(
             unsafe {
                 ctx.Flush();
             }
-            display = Some(decode::Display::new(&dev, HWND(window.hwnd), size)?);
+            display = Some(match &window {
+                Some(window) => decode::Display::new(&dev, HWND(window.hwnd), size)?,
+                None => decode::Display::embedded(&dev, size)?,
+            });
         }
         let screen = display.as_mut().unwrap();
         let start = micros();
@@ -344,6 +363,9 @@ pub fn run(
                 }
             }
         };
+        if let Output::Embedded(publish) = &mut output {
+            publish(screen.image(&ctx)?)
+        }
         let end = micros();
         since = Instant::now();
         if stats.frames == 0 {
@@ -398,7 +420,9 @@ pub fn run(
                 if udp { "UDP" } else { "TCP" },
                 stats.frames as f64 / stats.elapsed
             );
-            window.title(&title);
+            if let Some(window) = &window {
+                window.title(&title);
+            }
             refresh = Instant::now();
         }
     }

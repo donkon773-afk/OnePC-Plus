@@ -605,13 +605,20 @@ fn stage3_loopback() -> Result<()> {
             video::client::recovery(&a.id, c, &w)?;
             break;
         }
-        let r = video::client::run(&a.id, c, &target, o, udp, true, |_| Some(vec![])).inspect_err(
-            |_| {
-                for line in b.events.lock().unwrap().iter().take(3) {
-                    println!("host: {line}");
-                }
-            },
-        )?;
+        let r = video::client::run(
+            &a.id,
+            c,
+            &target,
+            o,
+            udp,
+            video::client::Output::Bench,
+            |_| Some(vec![]),
+        )
+        .inspect_err(|_| {
+            for line in b.events.lock().unwrap().iter().take(3) {
+                println!("host: {line}");
+            }
+        })?;
         println!("udp={udp} p50/p95 ms {}", r.summary());
         ensure!(r.samples.len() >= 100 && r.gpu >= 100 && r.wgc >= 100 && (r.udp >= 100) == udp);
         thread::sleep(Duration::from_millis(300));

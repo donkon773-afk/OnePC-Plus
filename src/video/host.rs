@@ -92,6 +92,21 @@ impl Source {
     }
 }
 
+// Ctrl+Alt+F10 is process-wide. All approved streams share its visible
+// emergency stop; closing one stream only releases that stream's local guard.
+fn stream_banner() -> Result<std::sync::Arc<Banner>> {
+    use std::sync::{Arc, Mutex, Weak};
+    static SHARED: Mutex<Weak<Banner>> = Mutex::new(Weak::new());
+    let mut slot = SHARED.lock().unwrap();
+    if let Some(b) = slot.upgrade() {
+        ensure!(b.0.load(Ordering::Acquire), "Управление остановлено");
+        return Ok(b);
+    }
+    let b = Arc::new(Banner::start()?);
+    *slot = Arc::downgrade(&b);
+    Ok(b)
+}
+
 pub fn serve(
     id: &Identity,
     c: &mut Channel,
@@ -102,12 +117,17 @@ pub fn serve(
     check: impl Fn() -> Result<()> + Sync,
 ) -> Result<Reply> {
     t.validate(o)?;
-    let banner = Banner::start()?;
-    let active = &banner.0;
+    let banner = stream_banner()?;
+    let local = Banner(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(
+        true,
+    )));
+    let active = &local.0;
     let allowed = || {
         check()?;
         ensure!(
-            active.load(Ordering::Acquire) && capture::unlocked(),
+            active.load(Ordering::Acquire)
+                && banner.0.load(Ordering::Acquire)
+                && capture::unlocked(),
             "Управление отключено"
         );
         Ok(())
