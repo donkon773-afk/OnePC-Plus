@@ -1,5 +1,8 @@
 #![windows_subsystem = "windows"]
 mod actions;
+// Модули этапа 6 (голос/вложения) пока не подключены к GUI — GUI делает отдельная часть.
+#[allow(dead_code)]
+mod attach;
 mod capture;
 mod cas;
 mod cas_net;
@@ -24,6 +27,8 @@ mod service;
 #[cfg(test)]
 mod service_model;
 #[cfg(test)]
+mod stage6_tests;
+#[cfg(test)]
 mod stage7_tests;
 mod store;
 #[cfg(test)]
@@ -33,6 +38,8 @@ mod unified;
 mod update;
 mod update_v2;
 mod video;
+#[allow(dead_code)]
+mod voice;
 mod view;
 mod wgc;
 mod wire;
