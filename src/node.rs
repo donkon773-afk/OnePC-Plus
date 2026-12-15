@@ -681,6 +681,24 @@ impl Node {
             {
                 self.ask(key, addr.to_string(), &r)?;
             }
+            // Единый компьютер + установленная служба: программа запускается с повышенными
+            // правами в сеансе пользователя через брокер службы (права выдал администратор при
+            // установке, плашка активна, запись в журнале). Без службы — обычный запуск.
+            if session.is_some()
+                && let Request::Run(exe, args) = &r
+                && crate::service::available()
+            {
+                check()?;
+                return match crate::service::call(&crate::service::BrokerRequest::RunElevated {
+                    exe: exe.clone(),
+                    args: args.clone(),
+                })? {
+                    crate::service::BrokerReply::Started(pid) => {
+                        Ok(Reply::Ok(format!("PID {pid} · администратор (служба)")))
+                    }
+                    other => bail!("Неожиданный ответ службы: {other:?}"),
+                };
+            }
             execute(c, r, check)
         })();
         let reply = result.unwrap_or_else(|e| Reply::Error(e.to_string()));
