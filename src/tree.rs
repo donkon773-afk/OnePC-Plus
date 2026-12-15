@@ -74,6 +74,22 @@ pub fn transfer(
             (Some(p), None) => {
                 node.transfer(p, Request::Read(a), &b, tick)?;
             }
+            (Some(q), Some(p))
+                if {
+                    // B → C через хранилище по содержимому: только недостающие блоки,
+                    // напрямую B↔C, если они сопряжены. Старый узел — прежний путь.
+                    match crate::cas_net::copy(node, (q, a.clone()), (p, b.clone()), tick) {
+                        Ok(done) => {
+                            node.audit(&format!(
+                                "CAS {b:?}: {} байт, блоков уже было {}, напрямую {}, через этот ПК {}",
+                                done.size, done.reused, done.direct, done.relayed
+                            ))?;
+                            true
+                        }
+                        Err(e) if crate::cas_net::unsupported(&e) => false,
+                        Err(e) => return Err(e),
+                    }
+                } => {}
             (src, Some(p)) => {
                 // Stage one file at a time, never a whole tree.
                 let mut temp = None;
