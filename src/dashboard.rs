@@ -122,4 +122,47 @@ pub fn details(ui: &mut Ui, h: &History) {
             read,
         );
     }
+    ui.collapsing("Профиль узла", |ui| {
+        let p = &s.profile;
+        match &p.battery {
+            Some(b) if b.present => {
+                ui.label(format!(
+                    "Батарея   {}% · {}",
+                    b.percent,
+                    if b.ac_online { "от сети" } else { "от батареи" }
+                ));
+            }
+            _ => {
+                ui.label("Батарея   нет");
+            }
+        }
+        ui.label(format!(
+            "Полноэкранная игра   {}",
+            if p.fullscreen_game { "да" } else { "нет" }
+        ));
+        ui.label(match p.temperature_c {
+            Some(t) => format!("Нагрев   {t:.0} °C"),
+            None => "Нагрев   нет данных".into(),
+        });
+        for v in &p.vram {
+            ui.label(format!(
+                "VRAM {}   занято {:.2} / {:.2} ГиБ",
+                v.adapter,
+                gb(v.used),
+                gb(v.total)
+            ));
+        }
+        if p.speed.measured_at > 0 {
+            ui.label(format!(
+                "Скорость   хеш {:.0} МБ/с · сжатие {:.0} МБ/с",
+                p.speed.hash_mbps, p.speed.compress_mbps
+            ));
+        }
+        match p.score(s.load, gb(s.ram.1.saturating_sub(s.ram.0))) {
+            Some(v) => ui.label(format!("Оценка для задач   {v:.3}")),
+            None => ui.label(
+                "Оценка для задач   недоступен · батарея без сети или полноэкранная игра",
+            ),
+        }
+    });
 }

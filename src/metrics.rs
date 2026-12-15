@@ -1,6 +1,8 @@
+use crate::profile::{self, Profile};
 use serde::{Deserialize, Serialize};
 use std::{
     net::{IpAddr, Ipv4Addr},
+    path::{Path, PathBuf},
     time::Instant,
 };
 use sysinfo::{Disks, Gpus, Networks, ProcessesToUpdate, System};
@@ -15,6 +17,9 @@ pub struct Stats {
     pub disks: Vec<(String, u64, u64)>,
     pub gpu: Vec<GpuReading>,
     pub net: Vec<(String, f32, f32)>,
+    // Новое поле — только в конец, чтобы старые узлы без него читались.
+    #[serde(default)]
+    pub profile: Profile,
 }
 type GpuReading = (String, Option<f32>, Option<u64>, Option<u64>);
 pub struct Meter {
@@ -23,9 +28,11 @@ pub struct Meter {
     drives: Disks,
     gpus: Option<Gpus>,
     last: Instant,
+    prof_dir: PathBuf,
+    speed: profile::Speed,
 }
 impl Meter {
-    pub fn new() -> Self {
+    pub fn new(profile_dir: &Path) -> Self {
         let mut system = System::new().unwrap();
         system.refresh_cpu_all();
         Self {
@@ -34,6 +41,8 @@ impl Meter {
             drives: Disks::new().unwrap(),
             gpus: Gpus::new().ok(),
             last: Instant::now(),
+            prof_dir: profile_dir.to_owned(),
+            speed: profile::Speed::default(),
         }
     }
     pub fn sample(&mut self) -> Stats {
@@ -47,6 +56,10 @@ impl Meter {
         if let Some(g) = &mut self.gpus {
             g.refresh(true);
         }
+        // Замер скорости — не чаще раза в сутки, кэш в папке профиля узла.
+        self.speed = profile::speed_cached(&self.prof_dir, &self.speed);
+        let mut prof = Profile::sample_cheap();
+        prof.speed = self.speed.clone();
         Stats {
             host: System::host_name().unwrap_or_default(),
             cpu: s
@@ -92,6 +105,7 @@ impl Meter {
                     )
                 })
                 .collect(),
+            profile: prof,
         }
     }
 }

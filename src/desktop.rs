@@ -19,6 +19,7 @@ struct Host {
     label: String,
     load: f32,
     free: f32,
+    profile: crate::profile::Profile,
 }
 impl Host {
     fn new(id: Target, s: &Stats) -> Self {
@@ -31,10 +32,12 @@ impl Host {
             label,
             load: s.load,
             free: s.ram.1.saturating_sub(s.ram.0) as f32 / 1073741824.,
+            profile: s.profile.clone(),
         }
     }
+    /// Оценка из профиля узла; недоступный узел (батарея/игра) — минимум.
     fn score(&self) -> f32 {
-        0.65 * (1. - self.load.clamp(0., 100.) / 100.) + 0.35 * self.free / (self.free + 8.)
+        self.profile.score(self.load, self.free).unwrap_or(f32::MIN)
     }
 }
 
@@ -138,10 +141,22 @@ fn catalog<'a>(
     result
 }
 fn choose<'a>(app: &Program<'a>, wanted: Option<Target>) -> Option<(&'a Host, &'a str)> {
-    app.locations
+    let all: Vec<(&'a Host, &'a str)> = app
+        .locations
         .iter()
         .copied()
         .filter(|(h, _)| wanted.is_none_or(|id| id == h.id))
+        .collect();
+    // Сначала доступные узлы (не от батареи, без полноэкранной игры); если таких
+    // нет — любой, чтобы действие не зависало совсем.
+    let available: Vec<(&'a Host, &'a str)> = all
+        .iter()
+        .copied()
+        .filter(|(h, _)| h.profile.available())
+        .collect();
+    let pool = if available.is_empty() { &all } else { &available };
+    pool.iter()
+        .copied()
         .max_by(|(a, _), (b, _)| a.score().total_cmp(&b.score()))
 }
 fn processes<'a>(
@@ -752,12 +767,14 @@ pub(crate) mod tests {
                 label: "A".into(),
                 load: 50.,
                 free: 4.,
+                profile: Default::default(),
             },
             Host {
                 id: remote,
                 label: "B".into(),
                 load: 50.,
                 free: 12.,
+                profile: Default::default(),
             },
         ];
         let snap = |name: &str, path: &str| Snapshot {

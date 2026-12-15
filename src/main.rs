@@ -10,6 +10,7 @@ mod jobs;
 mod metrics;
 mod node;
 mod pool;
+mod profile;
 #[cfg(test)]
 mod profile_tests;
 mod programs;
@@ -153,6 +154,9 @@ impl App {
                     r.polling = false;
                     r.online = data.is_some();
                     if let Some(s) = data {
+                        if let Some(n) = &self.node {
+                            n.peer_stats.lock().unwrap().insert(p.key, s.clone());
+                        }
                         append(&mut r.history, s);
                     }
                 }

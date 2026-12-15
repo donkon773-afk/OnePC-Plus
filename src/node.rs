@@ -47,6 +47,8 @@ pub struct Node {
     _lock: File,
     pub network: Mutex<String>,
     pub stats: Mutex<Stats>,
+    /// Последний снимок Monitor по каждому пиру — кэш для выбора исполнителя.
+    pub peer_stats: Mutex<HashMap<Key, Stats>>,
     epochs: Mutex<HashMap<Key, usize>>,
     pub grants: Mutex<HashMap<Key, (Access, String)>>,
     pub prompts: Mutex<VecDeque<Prompt>>,
@@ -136,6 +138,7 @@ impl Node {
                 .filter(|s| crate::discovery::valid(s))
                 .unwrap_or_else(|| "PC".into()),
             stats: Mutex::default(),
+            peer_stats: Mutex::default(),
             epochs: Mutex::default(),
             grants: Mutex::new(grants),
             prompts: Mutex::default(),
@@ -148,8 +151,9 @@ impl Node {
         });
         node.audit(&format!("Старт {addr}"))?;
         let weak = Arc::downgrade(&node);
+        let meter_dir = profile.to_owned();
         thread::spawn(move || {
-            let mut meter = Meter::new();
+            let mut meter = Meter::new(&meter_dir);
             while let Some(n) = weak.upgrade() {
                 *n.stats.lock().unwrap() = meter.sample();
                 drop(n);
