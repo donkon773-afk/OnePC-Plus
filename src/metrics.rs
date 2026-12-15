@@ -1,6 +1,8 @@
+use crate::profile::{Profile, Speed};
 use serde::{Deserialize, Serialize};
 use std::{
     net::{IpAddr, Ipv4Addr},
+    sync::{Arc, Mutex},
     time::Instant,
 };
 use sysinfo::{Disks, Gpus, Networks, ProcessesToUpdate, System};
@@ -15,6 +17,9 @@ pub struct Stats {
     pub disks: Vec<(String, u64, u64)>,
     pub gpu: Vec<GpuReading>,
     pub net: Vec<(String, f32, f32)>,
+    // Новое поле — только в конец, чтобы старые узлы без него читались.
+    #[serde(default)]
+    pub profile: Profile,
 }
 type GpuReading = (String, Option<f32>, Option<u64>, Option<u64>);
 pub struct Meter {
@@ -23,9 +28,12 @@ pub struct Meter {
     drives: Disks,
     gpus: Option<Gpus>,
     last: Instant,
+    /// Общий с фоновым замером результат; sample() его только читает и
+    /// никогда не запускает замер сам.
+    speed: Arc<Mutex<Speed>>,
 }
 impl Meter {
-    pub fn new() -> Self {
+    pub fn new(speed: Arc<Mutex<Speed>>) -> Self {
         let mut system = System::new().unwrap();
         system.refresh_cpu_all();
         Self {
@@ -34,6 +42,7 @@ impl Meter {
             drives: Disks::new().unwrap(),
             gpus: Gpus::new().ok(),
             last: Instant::now(),
+            speed,
         }
     }
     pub fn sample(&mut self) -> Stats {
@@ -47,6 +56,9 @@ impl Meter {
         if let Some(g) = &mut self.gpus {
             g.refresh(true);
         }
+        // Замер скорости идёт отдельным потоком (см. node.rs); здесь — только чтение.
+        let mut prof = Profile::sample_cheap();
+        prof.speed = self.speed.lock().unwrap().clone();
         Stats {
             host: System::host_name().unwrap_or_default(),
             cpu: s
@@ -92,6 +104,7 @@ impl Meter {
                     )
                 })
                 .collect(),
+            profile: prof,
         }
     }
 }

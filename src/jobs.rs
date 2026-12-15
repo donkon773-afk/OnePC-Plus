@@ -2,8 +2,11 @@ use crate::{actions::*, metrics::Stats, node::*};
 use anyhow::{Result, bail, ensure};
 use std::{path::Path, sync::Arc, thread, time::Instant};
 
-fn weight(s: &Stats) -> f32 {
-    (s.cores.len() as f32 * (1. - s.load.clamp(0., 100.) / 100.)).max(0.25)
+/// Оценка исполнителя из профиля узла; None — нельзя выбирать (батарея без
+/// сети или полноэкранная игра).
+fn weight(s: &Stats) -> Option<f32> {
+    s.profile
+        .score(s.load, s.ram.1.saturating_sub(s.ram.0) as f32 / 1073741824.)
 }
 fn split(files: &[String], weights: &[f32]) -> Vec<Vec<usize>> {
     let mut batches = vec![vec![]; weights.len()];
@@ -54,18 +57,35 @@ pub fn batch(
     let serial = start.elapsed().as_secs_f64();
     let start = Instant::now();
     let mut weights = vec![];
+    let mut chosen = vec![];
+    let mut skipped = vec![];
     for &p in &peers {
         let Reply::Stats(s) = node.call(p, Request::Monitor, "")? else {
             bail!("Нет метрик")
         };
-        weights.push(weight(&s));
+        match weight(&s) {
+            Some(w) => {
+                weights.push(w);
+                chosen.push(p);
+            }
+            None => skipped.push(p.addr.to_string()),
+        }
     }
+    ensure!(
+        !chosen.is_empty(),
+        "Нет доступных исполнителей (батарея без сети или полноэкранная игра)"
+    );
     let batches = split(&files, &weights);
     let mut report = String::new();
+    for addr in skipped {
+        report.push_str(&format!(
+            "{addr} пропущен · батарея без сети или полноэкранная игра\n"
+        ));
+    }
     let mut hashes = vec![String::new(); files.len()];
     thread::scope(|scope| -> Result<()> {
         let mut handles = vec![];
-        for (p, indices) in peers.into_iter().zip(batches) {
+        for (p, indices) in chosen.into_iter().zip(batches) {
             let node = &node;
             let files = &files;
             report.push_str(&format!("{} · {} файлов\n", p.addr, indices.len()));
@@ -109,12 +129,19 @@ pub fn batch(
 #[test]
 fn distribution() {
     let files = vec!["".into(); 12];
-    let mut stats = Stats {
-        cores: vec![0.; 6],
+    let stats = |load| Stats {
+        load,
         ..Default::default()
     };
-    let a = weight(&stats);
-    stats.load = 50.;
-    let r = split(&files, &[a, weight(&stats)]);
+    let a = weight(&stats(0.)).unwrap();
+    let r = split(&files, &[a, weight(&stats(50.)).unwrap()]);
     assert_eq!((r[0].len(), r[1].len()), (8, 4));
+    // Узел на батарее без сети не получает задания вовсе.
+    let mut s = stats(0.);
+    s.profile.battery = Some(crate::profile::Battery {
+        present: true,
+        percent: 30,
+        ac_online: false,
+    });
+    assert_eq!(weight(&s), None);
 }
