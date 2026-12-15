@@ -226,6 +226,21 @@ impl Channel {
             .set_read_timeout(Some(Duration::from_secs(seconds)))?;
         Ok(())
     }
+    /// Неблокирующая проверка: закрыл ли удалённый узел соединение или прислал сигнал отмены.
+    /// Вызывать только когда канал ожидает завершения операции и не читает полезные данные.
+    pub fn peer_disconnected(&self) -> bool {
+        if self.stream.set_nonblocking(true).is_err() {
+            return false;
+        }
+        let mut buf = [0u8; 1];
+        let closed = match self.stream.peek(&mut buf) {
+            Ok(_) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => false,
+            Err(_) => true,
+        };
+        let _ = self.stream.set_nonblocking(false);
+        closed
+    }
     pub fn send(&mut self, bytes: &[u8]) -> Result<()> {
         ensure!(bytes.len() <= BLOCK);
         let mut buf = vec![0; bytes.len() + 16];
