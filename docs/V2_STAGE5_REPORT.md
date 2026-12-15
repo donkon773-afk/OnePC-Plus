@@ -50,7 +50,12 @@
   - На принимающем узле (`Node::serve`) все `Request::Agent*` выполняются строго после общей проверки `check()?`: устройство сопряжено, выдан `Access::Full | Access::Control`, соблюдается проверка администратора (`admin()` или `loopback` в тестах), не отозвано доверие (`epoch`), и выполняется повторная проверка жёстких запретов безопасности.
   - Для удалённой отмены посреди команды добавлены `Node::call_cancellable` и `Channel::peer_disconnected`: нажатие «Стоп» закрывает сокет со стороны инициатора, принимающий узел обнаруживает разрыв за ≤ 25 мс и завершает Job Object удалённой команды.
 
-### 1.4. Режимы доступа, политика безопасности и плашка «Стоп» (`src/agent/policy.rs`, `src/agent/banner.rs`, `src/main.rs`)
+### 1.4. Подтверждение на принимающем ПК
+- Режимы доступа агента (`AskAll` / `AskDangerous` / `Full`) управляют подтверждениями **на устройстве инициатора** (там, где запущен агент) и **не заменяют согласия владельца принимающего ПК**.
+- **Вне режима единого компьютера**: входящие RPC `AgentShell`, `AgentWriteFile`, `AgentEditFile` и `AgentRollback` в `Node::serve` проходят через модальное подтверждение владельца `self.ask(...)` (как `Request::Console` и `Request::Write`), с последующей повторной проверкой `check()?` после ответа и человекочитаемым текстом запроса в `Node::ask` (без вывода сырых байтов файлов). Таймаут ожидания ответа на стороне инициатора увеличен до `timeout_sec + 85 с` (75 с окно подтверждения + выполнение). При отказе владельца принимающего ПК возвращается «Отклонено владельцем», команда и правки не выполняются.
+- **В активном режиме единого компьютера**: `unified::Mode::permit` разрешает `AgentShell`, `AgentWriteFile`, `AgentEditFile` и `AgentRollback` без повторного модального окна на принимающем ПК — при сохранении плашки «Работает агент», кнопки «Стоп» (`Ctrl+Alt+F8`), журнала `audit.log`, резервных копий и жёстких запретов безопасности. Выключение единого режима немедленно возвращает обязательное подтверждение владельца (и прерывает выполняющуюся команду через флаг `session`).
+
+### 1.5. Режимы доступа, политика безопасности и плашка «Стоп» (`src/agent/policy.rs`, `src/agent/banner.rs`, `src/main.rs`)
 - **Режимы доступа**:
   - `AccessMode::AskAll` — спрашивать подтверждение перед каждым вызовом инструмента;
   - `AccessMode::AskDangerous` (по умолчанию) — спрашивать только для опасных операций (удаление, системные папки `Windows`/`Program Files`/`ProgramData`, реестр, службы/планировщик, установка ПО, остановка процессов, перезагрузка и т. п.);
@@ -89,17 +94,18 @@ cargo test --offline --locked --release --target-dir F:\onepc-build\stage5 -- --
 
 ### Итоги прогона
 - **`cargo fmt --check`**: пройдено (0 расхождений).
-- **`cargo clippy --offline --locked --release --all-targets -- -D warnings`**: пройдено (0 ошибок, 0 предупреждений).
-- **`cargo build --offline --locked --release`**: пройдено (2 мин 59 с).
-- **`cargo test --offline --locked --release -- --test-threads=1`**: **37 пройдено, 0 ошибок, 15 ignored** за **85,34 с**.
-  - Новые сквозные тесты этапа 5 (`src/agent/tests.rs`, все 7 пройдены):
+- **`cargo clippy --offline --locked --all-targets -- -D warnings`**: пройдено (0 ошибок, 0 предупреждений).
+- **`cargo build --offline --locked --release`**: пройдено (40,64 с инкрементально).
+- **`cargo test --offline --locked -- --test-threads=1`**: **38 пройдено, 0 ошибок, 15 ignored** за **100,38 с**.
+  - Новые сквозные тесты этапа 5 (`src/agent/tests.rs`, все 8 пройдены):
     1. `profiles_dpapi_and_mock_servers` — проверка наличия всех 10+ шаблонов, автоопределение модели на OpenAI-совместимом сервере, проверки Anthropic (`x-api-key` + `anthropic-version`) и Gemini (`x-goog-api-key`), шифрование ключа под DPAPI (нет открытого ключа в файле, `ProfileInfo`, `Debug`), вырезание ключа даже при эхе в HTTP 401.
-    2. `agent_two_nodes_tools_and_rollback` — два реальных узла `A` и `B` на `127.0.0.1` (`Access::Full`), поддельная SSE-модель с потоковыми `Thinking`, `Text` и `tool_calls`: передача описания среды OnePC, вызов 9 инструментов на обоих узлах (`write_file`, `edit_file`, `run_command`, `read_file`, `search_files`, `list_dir`, `list_processes`, `get_metrics`, `copy_between_devices` через `tree::transfer`), проверка диффа и отката правок на обоих узлах (`rollback_file`), проверка `audit.log` без утечки API-ключа.
+    2. `agent_two_nodes_tools_and_rollback` — два реальных узла `A` и `B` на `127.0.0.1` (`Access::Full`), поддельная SSE-модель с потоковыми `Thinking`, `Text` и `tool_calls`: передача описания среды OnePC, вызов 9 инструментов на обоих узлах (`write_file`, `edit_file`, `run_command`, `read_file`, `search_files`, `list_dir`, `list_processes`, `get_metrics`, `copy_between_devices` через `tree::transfer`), подтверждение владельцем узла `B` вне единого режима (3 запроса: `edit`, `shell`, `rollback`), проверка диффа и отката правок на обоих узлах (`rollback_file`), проверка `audit.log` без утечки API-ключа.
     3. `anthropic_and_gemini_mock_tool_calling` — потоковый вызов инструментов через адаптеры Anthropic Messages SSE и Google Gemini SSE с проверкой заголовков авторизации и отсутствия ключей в журнале.
     4. `agent_denied_without_full_access` — отказ выполнения `run_command`, `write_file` и `AgentActivity` на узле с `Access::Monitor` («Полный доступ не разрешён») и на неизвестном устройстве; файлы не создаются.
     5. `agent_access_modes_and_security_policy` — режимы `AskAll` (запрос на безопасную операцию, отказ и одобрение), `AskDangerous` (безопасная без запроса, опасная `del` с `NeedApproval { dangerous: true }`), `Full` (без запросов), переключение `set_mode` на лету, жёсткая блокировка команд отключения Defender / брандмауэра / UAC даже в `Full`, запрет и разрешение `web_fetch`.
-    6. `agent_stop_mid_command_local_and_remote_and_gui` — немедленная остановка долгой команды `Start-Sleep -Seconds 30` по `Session::stop()` (< 5 с) локально и удалённо на узле `B`, проверка активации плашки агента на `B` и отрисовки вкладки «Нейросети» и плашки в `egui`.
+    6. `agent_stop_mid_command_local_and_remote_and_gui` — немедленная остановка долгой команды `Start-Sleep -Seconds 30` по `Session::stop()` (< 5 с) локально и удалённо на узле `B` (после подтверждения `AgentShell` владельцем `B`), проверка активации плашки агента на `B` и отрисовки вкладки «Нейросети» и плашки в `egui`.
     7. `agent_start_and_stop_process` — запуск тестового процесса (`start_process`) и его завершение по PID (`stop_process`) через цикл агента.
+    8. `agent_remote_owner_approval_deny_and_unified_mode` — проверка подтверждения на принимающем ПК: при отказе владельца `B` (даже если на `A` выбран `AccessMode::Full`) команда `run_command`, `write_file` и `edit_file` не выполняются и не меняют файлы; в активном режиме единого компьютера `run_command`, `write_file`, `edit_file` и `rollback_file` на `B` выполняются без единого запроса владельцу (`b.prompts` пуст); после выключения единого режима запрос и блокировка при отказе восстанавливаются.
   - Все существующие тесты этапов 1, 2, 3, CAS и этапа 7 прошли без регрессий.
 
 ---
@@ -116,5 +122,5 @@ cargo test --offline --locked --release --target-dir F:\onepc-build\stage5 -- --
 ## 5. Собранный файл
 
 - Путь: `F:\onepc-build\stage5\release\onepc-plus.exe`
-- Размер: `9 351 680` байт
-- SHA-256: `9361634A79E828E275AC20B5BB80147497B42BEFE7AE3F60BCCBE5512A1095F3`
+- Размер: `9 353 728` байт
+- SHA-256: `AC54822778DF1D6FA152B14906D398C128099B1B2E5CAA403598B039AF1F1AE1`

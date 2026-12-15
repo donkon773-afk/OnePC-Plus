@@ -422,6 +422,33 @@ impl Node {
                 spec.channel,
                 spec.target_version.as_deref().unwrap_or("последняя")
             ),
+            Request::AgentShell {
+                shell,
+                command,
+                cwd,
+                ..
+            } => format!(
+                "Агент · выполнить команду ({shell}){}\n{}",
+                cwd.as_deref()
+                    .map(|d| format!(" в {d}"))
+                    .unwrap_or_default(),
+                command.chars().take(400).collect::<String>()
+            ),
+            Request::AgentWriteFile {
+                path,
+                content,
+                overwrite,
+                ..
+            } => format!(
+                "Агент · записать файл {path} ({} байт, перезапись: {overwrite}). Будет создана резервная копия.",
+                content.len()
+            ),
+            Request::AgentEditFile { path, .. } => format!(
+                "Агент · отредактировать файл {path}. Будет создана резервная копия."
+            ),
+            Request::AgentRollback { backup_id } => {
+                format!("Агент · откатить файл из резервной копии {backup_id}")
+            }
             _ => format!("{r:?}"),
         };
         let mut queue = self.prompts.lock().unwrap();
@@ -669,6 +696,7 @@ impl Node {
                 )
             {
                 self.ask(key, addr.to_string(), &r)?;
+                check()?;
             }
             let r = match crate::agent::tools::serve_agent_rpc(self, c, r, &check, key, addr)? {
                 Ok(reply) => return Ok(reply),
@@ -726,7 +754,7 @@ impl Node {
             Request::Monitor => c.read_timeout(3)?,
             Request::Console(..) => c.read_timeout(145)?, // 75s approval + 60s execution + pipe drains
             Request::AgentShell { timeout_sec, .. } => {
-                c.read_timeout(u64::from(timeout_sec.clamp(1, 300)) + 15)?
+                c.read_timeout(u64::from(timeout_sec.clamp(1, 300)) + 85)?
             }
             _ => {}
         }
@@ -779,7 +807,7 @@ impl Node {
         ))?;
         let mut c = self.id.connect(p.addr, p.key)?;
         if let Request::AgentShell { timeout_sec, .. } = &r {
-            c.read_timeout(u64::from((*timeout_sec).clamp(1, 300)) + 15)?;
+            c.read_timeout(u64::from((*timeout_sec).clamp(1, 300)) + 85)?;
         }
         let _guard = cancel.and_then(|tok| {
             c.opposite()

@@ -1560,6 +1560,7 @@ pub fn serve_agent_rpc(
                 !node.agent.is_remote_killed(key),
                 "Агент остановлен пользователем на этом устройстве"
             );
+            ensure!(!c.peer_disconnected(), "Соединение закрыто инициатором");
             let _guard = node.agent.begin_remote_op(
                 key,
                 &format!(

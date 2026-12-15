@@ -202,21 +202,90 @@ fn pair_nodes(a: &Arc<Node>, b: &Arc<Node>, name_b: &str, access: Access) -> Res
         addr: b.id.addr,
         key: b.id.key(),
     };
-    thread::scope(|s| {
-        let h = s.spawn(|| a.pair(pb, name_b.into()));
-        for _ in 0..500 {
-            if let Some(q) = b.prompts.lock().unwrap().pop_front() {
-                q.answer.send(Some(access)).unwrap();
-                break;
-            }
-            if h.is_finished() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(10));
+    decision(b, Some(access), || a.pair(pb, name_b.into()))?;
+    Ok(pb)
+}
+
+fn wait_until(f: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if f() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    panic!("Истекло время ожидания условия в тесте");
+}
+
+fn decision<T: Send>(
+    n: &Node,
+    answer: Option<Access>,
+    work: impl FnOnce() -> Result<T> + Send,
+) -> Result<T> {
+    thread::scope(|scope| {
+        let h = scope.spawn(work);
+        wait_until(|| h.is_finished() || !n.prompts.lock().unwrap().is_empty());
+        if let Some(prompt) = n.prompts.lock().unwrap().pop_front() {
+            let _ = prompt.answer.send(answer);
         }
         h.join().unwrap()
-    })?;
-    Ok(pb)
+    })
+}
+
+/// Фоновый ответчик на запросы `Node::prompts` на принимающем ПК (аналог `decision()`).
+struct RemoteApprover {
+    stop: Arc<AtomicBool>,
+    count: Arc<AtomicUsize>,
+    requests: Arc<Mutex<Vec<String>>>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl RemoteApprover {
+    fn start(node: Arc<Node>, allow: bool) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let count = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let stop_c = Arc::clone(&stop);
+        let count_c = Arc::clone(&count);
+        let req_c = Arc::clone(&requests);
+        let handle = thread::spawn(move || {
+            while !stop_c.load(Ordering::Acquire) {
+                if let Some(q) = node.prompts.lock().unwrap().pop_front() {
+                    req_c.lock().unwrap().push(q.request);
+                    count_c.fetch_add(1, Ordering::SeqCst);
+                    let _ = q.answer.send(allow.then_some(Access::Full));
+                } else {
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+        });
+        Self {
+            stop,
+            count,
+            requests,
+            handle: Some(handle),
+        }
+    }
+
+    fn count(&self) -> usize {
+        self.count.load(Ordering::SeqCst)
+    }
+
+    fn finish(mut self) -> (usize, Vec<String>) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+        (self.count(), self.requests.lock().unwrap().clone())
+    }
+}
+
+impl Drop for RemoteApprover {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
 }
 
 fn openai_sse_tool_calls(calls: &[(&str, &str, Value)], thinking: &str) -> String {
@@ -515,6 +584,9 @@ fn agent_two_nodes_tools_and_rollback() -> Result<()> {
         Some(api_key),
     )?;
 
+    // Вне единого режима владелец принимающего узла B подтверждает команды, правки и откат.
+    let approver_b = RemoteApprover::start(Arc::clone(&b), true);
+
     let session = Session::new(Arc::clone(&a), &prof.id, AccessMode::AskDangerous)?;
     let rx = session.events();
     session.send(
@@ -609,6 +681,13 @@ fn agent_two_nodes_tools_and_rollback() -> Result<()> {
     assert!(
         !Path::new(&local_file).exists(),
         "откат нового файла должен удалить его"
+    );
+
+    let (b_prompt_count, b_prompts) = approver_b.finish();
+    // На узле B вне единого режима запросы пришли ровно для AgentEditFile, AgentShell и AgentRollback.
+    assert_eq!(
+        b_prompt_count, 3,
+        "ожидалось 3 подтверждения на B (edit, shell, rollback), получено: {b_prompts:?}"
     );
 
     // Проверка журналов на обоих узлах: действия записаны, ключи не попали.
@@ -1091,10 +1170,21 @@ fn agent_stop_mid_command_local_and_remote_and_gui() -> Result<()> {
     let rx2 = s2.events();
     let t1 = Instant::now();
     s2.send("Долгая удалённая команда".into(), vec![])?;
+    let mut remote_approved = false;
     let mut remote_banner_seen = false;
     let mut stopped_remote = false;
     while t1.elapsed() < Duration::from_secs(12) {
-        if b.agent.is_active() && !remote_banner_seen {
+        if !remote_approved && let Some(q) = b.prompts.lock().unwrap().pop_front() {
+            assert!(
+                q.request.contains("выполнить команду"),
+                "неожиданный запрос на B: {}",
+                q.request
+            );
+            let _ = q.answer.send(Some(Access::Full));
+            remote_approved = true;
+            thread::sleep(Duration::from_millis(200));
+        }
+        if remote_approved && b.agent.is_active() && !remote_banner_seen {
             remote_banner_seen = true;
             // Проверим отрисовку вкладки «Нейросети» и плашки агента в egui.
             let mut app = crate::App::new();
@@ -1114,6 +1204,10 @@ fn agent_stop_mid_command_local_and_remote_and_gui() -> Result<()> {
             _ => {}
         }
     }
+    assert!(
+        remote_approved,
+        "владельцу узла B должен был прийти запрос подтверждения AgentShell"
+    );
     assert!(
         remote_banner_seen,
         "плашка агента на удалённом устройстве B не активировалась"
@@ -1215,5 +1309,222 @@ fn agent_start_and_stop_process() -> Result<()> {
     assert!(*spawned_pid.lock().unwrap() > 4);
 
     a.shutdown();
+    Ok(())
+}
+
+#[test]
+fn agent_remote_owner_approval_deny_and_unified_mode() -> Result<()> {
+    let tmp = test_root("agent-remote-ask-")?;
+    let a = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("A"))?;
+    let b = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("B"))?;
+    // Взаимное сопряжение Full (нужно для включения режима единого компьютера).
+    let pb = pair_nodes(&a, &b, "RemoteB", Access::Full)?;
+    let _pa = pair_nodes(&b, &a, "NodeA", Access::Full)?;
+
+    let work = tmp.path().join("work");
+    fs::create_dir_all(&work)?;
+    let shell_marker = work.join("shell_marker.txt").display().to_string();
+    let new_file = work.join("written.txt").display().to_string();
+    let edit_target = work.join("editable.txt").display().to_string();
+    fs::write(&edit_target, "initial-value\n")?;
+
+    let step = Arc::new(AtomicUsize::new(0));
+    let step_c = Arc::clone(&step);
+    let sm = shell_marker.clone();
+    let nf = new_file.clone();
+    let et = edit_target.clone();
+
+    let server = MockServer::start(move |_| {
+        let n = step_c.fetch_add(1, Ordering::SeqCst);
+        match n {
+            // Ход 1: вне единого режима владелец B отклонит все 3 действия.
+            0 => MockResponse::sse(openai_sse_tool_calls(
+                &[
+                    (
+                        "r1",
+                        "run_command",
+                        json!({
+                            "device": "RemoteB",
+                            "shell": "cmd",
+                            "command": format!("echo created > {sm}")
+                        }),
+                    ),
+                    (
+                        "r2",
+                        "write_file",
+                        json!({ "device": "RemoteB", "path": nf, "content": "should-not-write" }),
+                    ),
+                    (
+                        "r3",
+                        "edit_file",
+                        json!({
+                            "device": "RemoteB",
+                            "path": et,
+                            "old_text": "initial-value",
+                            "new_text": "mutated-value"
+                        }),
+                    ),
+                ],
+                "",
+            )),
+            1 => MockResponse::sse(openai_sse_text(&["Отклонено владельцем B."])),
+            // Ход 2: в активном едином режиме все 3 операции проходят без запросов на B.
+            2 => MockResponse::sse(openai_sse_tool_calls(
+                &[
+                    (
+                        "u1",
+                        "run_command",
+                        json!({
+                            "device": "RemoteB",
+                            "shell": "cmd",
+                            "command": format!("echo unified-ok > {sm}")
+                        }),
+                    ),
+                    (
+                        "u2",
+                        "write_file",
+                        json!({ "device": "RemoteB", "path": nf, "content": "written-in-unified" }),
+                    ),
+                    (
+                        "u3",
+                        "edit_file",
+                        json!({
+                            "device": "RemoteB",
+                            "path": et,
+                            "old_text": "initial-value",
+                            "new_text": "edited-in-unified"
+                        }),
+                    ),
+                ],
+                "",
+            )),
+            _ => MockResponse::sse(openai_sse_text(&["Выполнено в едином режиме."])),
+        }
+    })?;
+
+    let prof = profiles::create_from_template(
+        &a.profile,
+        "lm_studio",
+        Some("RemotePolicyMock"),
+        Some(&format!("{}/v1", server.base_url())),
+        Some("m"),
+        None,
+    )?;
+
+    // Даже при AccessMode::Full на стороне агента A владелец принимающего B должен подтвердить!
+    let session = Session::new(Arc::clone(&a), &prof.id, AccessMode::Full)?;
+    let rx = session.events();
+
+    // --- Часть 1: вне единого режима владелец B отклоняет запросы ---
+    let deny_b = RemoteApprover::start(Arc::clone(&b), false);
+    session.send("Выполни на B без единого режима".into(), vec![])?;
+    let mut res1 = Vec::new();
+    loop {
+        match rx.recv_timeout(Duration::from_secs(15))? {
+            AgentEvent::ToolResult { ok, output, .. } => res1.push((ok, output)),
+            AgentEvent::Done => break,
+            AgentEvent::Error(e) => panic!("ход 1 ошибка: {e}"),
+            _ => {}
+        }
+    }
+    let (denied_prompts, _) = deny_b.finish();
+    assert_eq!(denied_prompts, 3, "B должен был спросить владельца 3 раза");
+    assert_eq!(res1.len(), 3);
+    for (i, (ok, out)) in res1.iter().enumerate() {
+        assert!(!ok, "действие #{i} не должно было выполниться при отказе B");
+        assert!(
+            out.contains("Отклонено владельцем"),
+            "ожидался отказ владельца, получено: {out}"
+        );
+    }
+    assert!(
+        !Path::new(&shell_marker).exists(),
+        "команда не должна выполняться при отказе владельца B"
+    );
+    assert!(
+        !Path::new(&new_file).exists(),
+        "write_file не должен создавать файл при отказе владельца B"
+    );
+    assert_eq!(
+        fs::read_to_string(&edit_target)?,
+        "initial-value\n",
+        "edit_file не должен менять файл при отказе владельца B"
+    );
+
+    // --- Часть 2: включаем режим единого компьютера — запросы на B не задаются ---
+    decision(&b, Some(Access::Full), || {
+        a.start_mode(pb, "unified-secret-pass".into(), String::new())
+    })?;
+    wait_until(|| {
+        a.mode.permit(pb.key, &Request::Windows).is_some()
+            && b.mode.permit(a.id.key(), &Request::Windows).is_some()
+    });
+    assert!(b.prompts.lock().unwrap().is_empty());
+
+    session.send("Выполни на B в едином режиме".into(), vec![])?;
+    let mut res2 = Vec::new();
+    let mut changes2 = Vec::new();
+    loop {
+        match rx.recv_timeout(Duration::from_secs(15))? {
+            AgentEvent::ToolResult { ok, output, .. } => res2.push((ok, output)),
+            AgentEvent::FileChanged {
+                device,
+                path,
+                backup,
+                ..
+            } => changes2.push((device, path, backup)),
+            AgentEvent::Done => break,
+            AgentEvent::Error(e) => panic!("ход 2 ошибка: {e}"),
+            _ => {}
+        }
+    }
+    assert_eq!(res2.len(), 3);
+    for (i, (ok, out)) in res2.iter().enumerate() {
+        assert!(
+            *ok,
+            "действие #{i} в едином режиме завершилось ошибкой: {out}"
+        );
+    }
+    assert!(
+        b.prompts.lock().unwrap().is_empty(),
+        "в активном едином режиме запросы владельцу B не должны создаваться"
+    );
+    assert!(
+        fs::read_to_string(&shell_marker)?.contains("unified-ok"),
+        "команда в едином режиме не выполнилась"
+    );
+    assert_eq!(fs::read_to_string(&new_file)?, "written-in-unified");
+    assert_eq!(fs::read_to_string(&edit_target)?, "edited-in-unified\n");
+
+    // Откат в активном едином режиме тоже проходит без запроса на B.
+    let edit_bk = changes2
+        .iter()
+        .find(|(_, p, _)| p.ends_with("editable.txt"))
+        .unwrap();
+    session.rollback_file("RemoteB", &edit_bk.2)?;
+    assert_eq!(fs::read_to_string(&edit_target)?, "initial-value\n");
+    assert!(b.prompts.lock().unwrap().is_empty());
+
+    // --- Часть 3: после выключения единого режима снова требуется подтверждение владельца B ---
+    b.mode.stop(None);
+    wait_until(|| !a.mode.busy() && !b.mode.busy());
+    let err = decision(&b, None, || {
+        a.call(
+            pb,
+            Request::AgentWriteFile {
+                path: edit_target.clone(),
+                content: b"after-unified-off".to_vec(),
+                overwrite: true,
+                backup_id: None,
+            },
+            "",
+        )
+    })
+    .unwrap_err();
+    assert!(err.to_string().contains("Отклонено владельцем"));
+    assert_eq!(fs::read_to_string(&edit_target)?, "initial-value\n");
+
+    a.shutdown();
+    b.shutdown();
     Ok(())
 }
