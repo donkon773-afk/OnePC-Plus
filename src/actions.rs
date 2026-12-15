@@ -53,6 +53,14 @@ pub enum Request {
     // Этап 3: видео и весь стол.
     Monitors,
     Stream(crate::video::Target, crate::capture::Options, bool),
+    // Этап 4. Старые варианты сохраняют порядок.
+    DesktopRoots,
+    Icons(Vec<String>),
+    Inspect(String),
+    Rename(String, String),
+    Recycle(String),
+    Shortcut(String, String),
+    OpenFile(String),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -123,6 +131,8 @@ pub enum Reply {
     Missing(Vec<String>),
     LinkInfo(LinkRemoteState),
     Monitors(Vec<crate::video::desktop::Monitor>),
+    Icons(Vec<String>),
+    FileInfo(u64, u64, bool, Option<(String, bool)>),
 }
 pub fn checked(input: &str) -> Result<PathBuf> {
     let bytes = input.as_bytes();
@@ -385,7 +395,7 @@ pub fn standalone(r: Request, check: impl Fn() -> Result<()>) -> Result<Reply> {
             );
             Ok(Reply::Ok(format!("Завершён PID {pid}")))
         }
-        _ => anyhow::bail!("Неизвестная операция"),
+        other => crate::desktop::shell::execute(other, check),
     }
 }
 pub fn local(job: Job, path: &Path) -> Result<String> {

@@ -378,6 +378,11 @@ impl Node {
                 format!("Видеосеанс · {} · системный ввод {}", t.label(), o.full)
             }
             Request::Batch(_) => "Очередь расчётов".into(),
+            Request::Icons(paths) => format!("Значки · {} объектов", paths.len()),
+            Request::Recycle(path) => format!("Переместить в корзину {path:?}"),
+            Request::Rename(path, name) => format!("Переименовать {path:?} в {name:?}"),
+            Request::Shortcut(path, target) => format!("Создать ярлык {path:?} → {target:?}"),
+            Request::OpenFile(path) => format!("Открыть файл в Windows {path:?}"),
             Request::Console(exe, args) => format!("Console({exe:?}, {} арг.)", args.len()),
             Request::Run(exe, args) => format!("Run({exe:?}, {} арг.)", args.len()),
             Request::LinkState => "LinkState".into(),
@@ -434,6 +439,7 @@ impl Node {
                 spec.channel,
                 spec.target_version.as_deref().unwrap_or("последняя")
             ),
+            Request::OpenFile(_) | Request::Recycle(_) | Request::Rename(..) | Request::Shortcut(..) => Self::describe(r),
             _ => format!("{r:?}"),
         };
         let mut queue = self.prompts.lock().unwrap();
@@ -673,6 +679,10 @@ impl Node {
                     r,
                     Request::MakeDir(_)
                         | Request::Delete(_)
+                        | Request::Rename(..)
+                        | Request::Recycle(_)
+                        | Request::Shortcut(..)
+                        | Request::OpenFile(_)
                         | Request::Console(..)
                         | Request::Run(..)
                         | Request::Stop(_)

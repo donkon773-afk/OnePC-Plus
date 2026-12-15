@@ -1067,6 +1067,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -1671,7 +1673,9 @@ dependencies = [
  "arboard",
  "base64",
  "eframe",
+ "image",
  "miniz_oxide 0.8.9",
+ "raw-window-handle",
  "ring",
  "semver",
  "serde",
@@ -1682,6 +1686,7 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "windows",
+ "windows-core",
  "windows-sys 0.61.2",
 ]
 

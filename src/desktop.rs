@@ -1,3 +1,6 @@
+mod model;
+mod ole;
+pub(crate) mod shell;
 use super::*;
 use anyhow::{Result, bail, ensure};
 use std::{
@@ -41,7 +44,7 @@ impl Host {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct Item {
     host: Target,
     path: String,
@@ -330,7 +333,7 @@ impl Desktop {
                 } else if pin.is_some() {
                     "Закреплено"
                 } else {
-                    "Лучший балл по CPU (65%) и памяти (35%)"
+                    "Лучший балл по профилю узла"
                 };
                 ui.label(format!(
                     "{reason} · {} · CPU {:.0}% · свободно {:.1} ГиБ",
