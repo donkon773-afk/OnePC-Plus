@@ -717,7 +717,7 @@ fn run_service() -> Result<()> {
     Ok(())
 }
 
-/// Запуск OnePC в активном сеансе, если владелец включил это при установке.
+/// Запуск OnePC в активном сеансе (с правами администратора), если владелец включил это при установке.
 fn launch_ui() {
     let Ok(exe) = std::env::current_exe() else {
         return;
@@ -730,45 +730,11 @@ fn launch_ui() {
     if session == u32::MAX {
         return;
     }
-    // Обычные права пользователя: GUI не повышается.
-    let mut user: HANDLE = std::ptr::null_mut();
-    if unsafe { WTSQueryUserToken(session, &mut user) } == 0 {
-        return;
-    }
-    let user = Handle(user);
-    let mut cmd = wide(command_line(&exe, &[]));
-    let mut desktop = wide("winsta0\\default");
-    let si = STARTUPINFOW {
-        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
-        lpDesktop: desktop.as_mut_ptr(),
-        ..unsafe { std::mem::zeroed() }
-    };
-    let mut pi: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
-    let mut env = std::ptr::null_mut();
-    let has_env = unsafe { CreateEnvironmentBlock(&mut env, user.0, 0) } != 0;
-    let ok = unsafe {
-        CreateProcessAsUserW(
-            user.0,
-            std::ptr::null(),
-            cmd.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-            CREATE_UNICODE_ENVIRONMENT,
-            if has_env { env } else { std::ptr::null_mut() },
-            std::ptr::null(),
-            &si,
-            &mut pi,
-        )
-    };
-    if has_env {
-        unsafe { DestroyEnvironmentBlock(env) };
-    }
-    if ok != 0 {
-        unsafe {
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-        }
+    // Окно запускается с правами администратора (связанный токен сеанса, как у брокера): команды и правки
+    // агента с сопряжённого ПК требуют повышенного узла (node.rs), а профиль рядом с EXE в Program Files
+    // доступен на запись только администратору. Без UAC-разделения токен пользователя берётся как есть.
+    if let Err(e) = run_in_session(session, &exe, &[]) {
+        eprintln!("OnePC Plus: запуск окна в сеансе {session}: {e:#}");
     }
 }
 
