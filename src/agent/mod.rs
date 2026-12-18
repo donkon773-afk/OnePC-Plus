@@ -6,8 +6,10 @@
 #![allow(dead_code, unused_imports)]
 
 pub mod banner;
+pub mod cli;
 pub mod http;
 pub mod llm;
+pub mod mcp;
 pub mod policy;
 pub mod profiles;
 pub mod run;

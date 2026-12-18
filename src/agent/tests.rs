@@ -1528,3 +1528,136 @@ fn agent_remote_owner_approval_deny_and_unified_mode() -> Result<()> {
     b.shutdown();
     Ok(())
 }
+
+#[test]
+fn cli_profiles_have_no_address_or_key() -> Result<()> {
+    let tmp = test_root("agent-cli-")?;
+    let dir = tmp.path().join("profile");
+
+    for (tpl, kind) in [
+        ("claude_cli", profiles::ProviderKind::ClaudeCli),
+        ("codex_cli", profiles::ProviderKind::CodexCli),
+        ("vibe_cli", profiles::ProviderKind::VibeCli),
+    ] {
+        let t = profiles::find_template(tpl).expect("шаблон CLI");
+        assert!(t.kind.is_cli() && !t.needs_key && t.kind == kind);
+
+        // адрес и ключ из формы игнорируются: у CLI их нет, подписка — во входе самой программы
+        let p = profiles::create_from_template(
+            &dir,
+            tpl,
+            None,
+            Some("http://evil.example/v1"),
+            Some("sonnet"),
+            Some("sk-should-not-be-stored"),
+        )?;
+        assert_eq!(p.kind, kind);
+        assert_eq!(p.base_url, t.default_base_url);
+        assert!(!p.has_key);
+        assert_eq!(p.model, "sonnet");
+
+        // модель уходит аргументом CLI: похожие на флаг имена не принимаются
+        assert!(profiles::update(&dir, &p.id, None, None, Some("--tools"), None, None).is_err());
+        let u = profiles::update(
+            &dir,
+            &p.id,
+            None,
+            Some("http://other/v1"),
+            Some(""),
+            Some("sk-x"),
+            None,
+        )?;
+        assert_eq!(u.base_url, t.default_base_url);
+        assert!(!u.has_key && u.model.is_empty());
+    }
+    assert!(
+        profiles::create_from_template(&dir, "codex_cli", None, None, Some("-x"), None).is_err()
+    );
+    // CLI-профили сохраняются вместе с остальными и читаются обратно
+    assert_eq!(profiles::list(&dir)?.len(), 3);
+    Ok(())
+}
+
+#[test]
+fn trusted_pair_skips_owner_prompt_but_keeps_hard_bans() -> Result<()> {
+    let tmp = test_root("agent-trust-")?;
+    let a = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("A"))?;
+    let b = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("B"))?;
+    let pb = pair_nodes(&a, &b, "RemoteB", Access::Full)?;
+    let _pa = pair_nodes(&b, &a, "NodeA", Access::Full)?;
+    let shell = |command: &str| Request::AgentShell {
+        shell: "cmd".into(),
+        command: command.into(),
+        cwd: None,
+        timeout_sec: 20,
+    };
+
+    // Без доверенной пары владелец B спрашивается (и отказывает).
+    let approver = RemoteApprover::start(Arc::clone(&b), false);
+    assert!(a.call(pb, shell("echo first"), "").is_err());
+    assert_eq!(approver.count(), 1);
+    assert!(!b.agent_trusted(a.id.key()));
+
+    // Доверенная пара на B: команда агента с A выполняется без вопросов.
+    b.set_agent_trusted(a.id.key(), true)?;
+    assert!(b.agent_trusted(a.id.key()));
+    let reply = a.call(pb, shell("echo trusted-ok"), "")?;
+    assert!(format!("{reply:?}").contains("trusted-ok"), "{reply:?}");
+    assert_eq!(approver.count(), 1, "доверенная пара не должна спрашивать");
+
+    // Жёсткие запреты действуют и для доверенной пары.
+    assert!(
+        a.call(pb, shell("netsh advfirewall set allprofiles state off"), "")
+            .is_err()
+    );
+    assert_eq!(approver.count(), 1);
+
+    // Отзыв сопряжения снимает доверие.
+    b.forget(a.id.key())?;
+    assert!(!b.agent_trusted(a.id.key()));
+    let (count, _) = approver.finish();
+    assert_eq!(count, 1);
+    Ok(())
+}
+
+#[test]
+fn mcp_api_runs_tools_on_both_pcs() -> Result<()> {
+    use crate::agent::mcp::{LIST_DEVICES, call_endpoint};
+    let tmp = test_root("agent-mcp-")?;
+    let dir_a = tmp.path().join("A");
+    let a = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &dir_a)?;
+    let b = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("B"))?;
+    let _pb = pair_nodes(&a, &b, "RemoteB", Access::Full)?;
+    let _pa = pair_nodes(&b, &a, "NodeA", Access::Full)?;
+    let ep = crate::integration::read_discovery_file(&dir_a.join("api-v1.dpapi"))?;
+    let cmd = |device: &str, text: &str| json!({"device": device, "shell": "cmd", "command": format!("echo {text}")});
+
+    // По умолчанию доступ приложений нейросетей выключен.
+    let err = call_endpoint(&ep, "run_command", &cmd("local", "x")).unwrap_err();
+    assert!(format!("{err:#}").contains("MCP"), "{err:#}");
+
+    a.set_agent_mcp(true)?;
+    let (ok, devices) = call_endpoint(&ep, LIST_DEVICES, &json!({}))?;
+    assert!(ok && devices.contains("RemoteB"), "{devices}");
+
+    let (ok, out) = call_endpoint(&ep, "run_command", &cmd("local", "mcp-local"))?;
+    assert!(ok && out.contains("mcp-local"), "{out}");
+
+    // Второй ПК: с доверенной парой — без вопросов владельцу.
+    b.set_agent_trusted(a.id.key(), true)?;
+    let approver = RemoteApprover::start(Arc::clone(&b), false);
+    let (ok, out) = call_endpoint(&ep, "run_command", &cmd("RemoteB", "mcp-remote"))?;
+    assert!(ok && out.contains("mcp-remote"), "{out}");
+    assert_eq!(approver.count(), 0);
+
+    // Жёсткие запреты действуют и для MCP.
+    let (ok, out) = call_endpoint(
+        &ep,
+        "run_command",
+        &json!({"device": "local", "command": "Set-MpPreference -DisableRealtimeMonitoring $true"}),
+    )?;
+    assert!(!ok, "{out}");
+    let (count, _) = approver.finish();
+    assert_eq!(count, 0);
+    Ok(())
+}

@@ -88,12 +88,12 @@ unsafe extern "system" {
     fn CloseHandle(h_object: *mut c_void) -> i32;
 }
 
-struct ProcessJob(*mut c_void);
+pub(crate) struct ProcessJob(*mut c_void);
 
 unsafe impl Send for ProcessJob {}
 
 impl ProcessJob {
-    fn create_kill_on_close() -> Option<Self> {
+    pub(crate) fn create_kill_on_close() -> Option<Self> {
         unsafe {
             let h = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
             if h.is_null() {
@@ -115,13 +115,13 @@ impl ProcessJob {
         }
     }
 
-    fn assign(&self, child: &std::process::Child) {
+    pub(crate) fn assign(&self, child: &std::process::Child) {
         unsafe {
             let _ = AssignProcessToJobObject(self.0, child.as_raw_handle().cast());
         }
     }
 
-    fn terminate(&self) {
+    pub(crate) fn terminate(&self) {
         unsafe {
             let _ = TerminateJobObject(self.0, 1);
         }

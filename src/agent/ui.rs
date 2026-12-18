@@ -1,8 +1,12 @@
 //! Минимальная вкладка «Нейросети» для управления профилями нейросетей в 1–2 клика.
 //! API-ключи никогда не отображаются после сохранения и не попадают в журнал.
+//! CLI по подписке (Claude Code, Codex) обнаруживаются на этом ПК автоматически.
 
 use crate::{
-    agent::profiles::{self, CheckResult, CheckStatus, ProfileInfo, TemplateInfo, templates},
+    agent::{
+        cli::{self, CliStatus, CliTool},
+        profiles::{self, CheckResult, CheckStatus, ProfileInfo, TemplateInfo, templates},
+    },
     node::Node,
 };
 use eframe::egui::{self, Color32, Ui};
@@ -21,11 +25,16 @@ pub struct ProfilesPanel {
     rx: mpsc::Receiver<(String, CheckResult)>,
     tx: mpsc::Sender<(String, CheckResult)>,
     notice: String,
+    cli_status: HashMap<CliTool, CliStatus>,
+    cli_detecting: bool,
+    cli_rx: mpsc::Receiver<Vec<CliStatus>>,
+    cli_tx: mpsc::Sender<Vec<CliStatus>>,
 }
 
 impl Default for ProfilesPanel {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
+        let (cli_tx, cli_rx) = mpsc::channel();
         let tpl = &templates()[0];
         Self {
             selected_template: 0,
@@ -40,6 +49,10 @@ impl Default for ProfilesPanel {
             rx,
             tx,
             notice: String::new(),
+            cli_status: HashMap::new(),
+            cli_detecting: false,
+            cli_rx,
+            cli_tx,
         }
     }
 }
@@ -68,6 +81,19 @@ impl ProfilesPanel {
         }
     }
 
+    /// Обнаружение CLI в фоне: версия и вход, без запроса к модели.
+    fn spawn_cli_detect(&mut self) {
+        if self.cli_detecting {
+            return;
+        }
+        self.cli_detecting = true;
+        let tx = self.cli_tx.clone();
+        thread::spawn(move || {
+            let found = CliTool::ALL.iter().map(|t| cli::detect(*t)).collect();
+            let _ = tx.send(found);
+        });
+    }
+
     fn spawn_check(&mut self, dir: PathBuf, id: String) {
         self.checking.insert(id.clone(), true);
         let tx = self.tx.clone();
@@ -75,6 +101,36 @@ impl ProfilesPanel {
             let res = profiles::check(&dir, &id);
             let _ = tx.send((id, res));
         });
+    }
+
+    /// Вход «из приложения нейросети»: Claude Code, Codex, Antigravity, Vibe получают инструменты OnePC через MCP.
+    fn render_mcp(&mut self, ui: &mut Ui, n: &Node) {
+        ui.heading("Приложения нейросетей (MCP)");
+        ui.label("Claude Code, Codex, Antigravity, Mistral Vibe и другие клиенты MCP, запущенные на этом ПК, получают инструменты OnePC: файлы, команды, процессы и метрики — здесь и на сопряжённых ПК.");
+        let mut enabled = n.agent_mcp_enabled();
+        if ui
+            .checkbox(&mut enabled, "Разрешить приложениям нейросетей управлять ПК через OnePC")
+            .on_hover_text("Запреты (антивирус, брандмауэр, UAC) действуют всегда, каждый вызов пишется в журнал. На другом ПК без «доверенной пары» его владелец подтверждает команды.")
+            .changed()
+        {
+            if let Err(e) = n.set_agent_mcp(enabled) {
+                self.notice = format!("Ошибка: {e:#}");
+            }
+        }
+        if !enabled {
+            return;
+        }
+        ui.small("Подключите один раз в терминале (OnePC Plus при работе должен быть запущен):");
+        for (app, cmd) in crate::agent::mcp::setup_commands() {
+            ui.horizontal_wrapped(|ui| {
+                ui.add_sized([110., 20.], egui::Label::new(app));
+                ui.monospace(&cmd);
+                if ui.small_button("Копировать").clicked() {
+                    ui.ctx().copy_text(cmd.clone());
+                    self.notice = format!("Команда для {app} скопирована");
+                }
+            });
+        }
     }
 
     pub fn render(&mut self, ui: &mut Ui, n: &Node) {
@@ -92,6 +148,15 @@ impl ProfilesPanel {
         }
         if need_reload {
             self.reload(n);
+        }
+        if let Ok(found) = self.cli_rx.try_recv() {
+            self.cli_detecting = false;
+            for st in found {
+                self.cli_status.insert(st.tool, st);
+            }
+        }
+        if self.cli_status.is_empty() && !self.cli_detecting {
+            self.spawn_cli_detect();
         }
 
         ui.heading("Нейросети");
@@ -114,29 +179,64 @@ impl ProfilesPanel {
         ui.small(tpl.hint);
         ui.add_space(4.);
 
-        ui.horizontal(|ui| {
-            ui.add_sized([120., 22.], egui::Label::new("Адрес API"));
-            ui.add(egui::TextEdit::singleline(&mut self.base_url).desired_width(420.));
-        });
-        ui.horizontal(|ui| {
-            ui.add_sized([120., 22.], egui::Label::new("API-ключ"));
-            let hint = if tpl.needs_key {
-                "обязательный ключ (сохранится под DPAPI)"
-            } else {
-                "необязательно для локального сервера"
-            };
-            ui.add(
-                egui::TextEdit::singleline(&mut self.api_key)
-                    .password(true)
-                    .hint_text(hint)
-                    .desired_width(420.),
-            );
-        });
+        let cli_tool = CliTool::from_kind(tpl.kind);
+        if let Some(tool) = cli_tool {
+            // CLI: адреса и ключа нет, вместо них — состояние программы на этом ПК.
+            ui.horizontal_wrapped(|ui| {
+                ui.add_sized([120., 22.], egui::Label::new("Программа"));
+                match self.cli_status.get(&tool) {
+                    _ if self.cli_detecting => {
+                        ui.spinner();
+                        ui.label("Поиск CLI на этом ПК…");
+                    }
+                    Some(st) => {
+                        let color = if st.ready() {
+                            Color32::LIGHT_GREEN
+                        } else {
+                            Color32::LIGHT_RED
+                        };
+                        ui.colored_label(color, st.summary());
+                    }
+                    None => {
+                        ui.label("Не проверялось");
+                    }
+                }
+                if ui
+                    .add_enabled(!self.cli_detecting, egui::Button::new("Обнаружить снова"))
+                    .clicked()
+                {
+                    self.spawn_cli_detect();
+                }
+            });
+        } else {
+            ui.horizontal(|ui| {
+                ui.add_sized([120., 22.], egui::Label::new("Адрес API"));
+                ui.add(egui::TextEdit::singleline(&mut self.base_url).desired_width(420.));
+            });
+            ui.horizontal(|ui| {
+                ui.add_sized([120., 22.], egui::Label::new("API-ключ"));
+                let hint = if tpl.needs_key {
+                    "обязательный ключ (сохранится под DPAPI)"
+                } else {
+                    "необязательно для локального сервера"
+                };
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.api_key)
+                        .password(true)
+                        .hint_text(hint)
+                        .desired_width(420.),
+                );
+            });
+        }
         ui.horizontal(|ui| {
             ui.add_sized([120., 22.], egui::Label::new("Модель"));
             ui.add(
                 egui::TextEdit::singleline(&mut self.model)
-                    .hint_text("оставьте пустым для автоопределения")
+                    .hint_text(if cli_tool.is_some() {
+                        "пусто — модель CLI по умолчанию"
+                    } else {
+                        "оставьте пустым для автоопределения"
+                    })
                     .desired_width(260.),
             );
             ui.add_sized([70., 22.], egui::Label::new("Название"));
@@ -185,6 +285,9 @@ impl ProfilesPanel {
         });
 
         ui.separator();
+        self.render_mcp(ui, n);
+
+        ui.separator();
         ui.heading("Сохранённые профили");
         if self.profiles.is_empty() {
             ui.label("Профилей пока нет. Выберите шаблон выше, чтобы добавить нейросеть.");
@@ -194,16 +297,56 @@ impl ProfilesPanel {
         let mut to_check = Vec::new();
         let mut to_delete = Vec::new();
         let mut to_toggle_web = Vec::new();
+        let mut to_set_model: Vec<(String, String)> = Vec::new();
 
         for p in &self.profiles {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(&p.name);
-                    ui.label(format!("· {} · {}", p.kind.label(), p.base_url));
-                    if !p.model.is_empty() {
-                        ui.monospace(&p.model);
+                    if p.kind.is_cli() {
+                        ui.label(format!("· {} · программа на этом ПК", p.kind.label()));
+                    } else {
+                        ui.label(format!("· {} · {}", p.kind.label(), p.base_url));
                     }
-                    ui.small(if p.has_key {
+                    // Выбор модели из списка, который вернула проверка (CLI и серверы с /models).
+                    let models = self
+                        .checks
+                        .get(&p.id)
+                        .map(|c| c.models.clone())
+                        .unwrap_or_default();
+                    if models.is_empty() {
+                        if !p.model.is_empty() {
+                            ui.monospace(&p.model);
+                        }
+                    } else {
+                        let default_label = if p.kind.is_cli() {
+                            "по умолчанию"
+                        } else {
+                            "не выбрана"
+                        };
+                        let shown = if p.model.is_empty() {
+                            default_label
+                        } else {
+                            p.model.as_str()
+                        };
+                        let mut chosen = p.model.clone();
+                        egui::ComboBox::from_id_salt(("profile-model", &p.id))
+                            .selected_text(shown)
+                            .show_ui(ui, |ui| {
+                                if p.kind.is_cli() {
+                                    ui.selectable_value(&mut chosen, String::new(), default_label);
+                                }
+                                for m in &models {
+                                    ui.selectable_value(&mut chosen, m.clone(), m);
+                                }
+                            });
+                        if chosen != p.model {
+                            to_set_model.push((p.id.clone(), chosen));
+                        }
+                    }
+                    ui.small(if p.kind.is_cli() {
+                        "по подписке"
+                    } else if p.has_key {
                         "ключ: DPAPI"
                     } else {
                         "без ключа"
@@ -239,6 +382,20 @@ impl ProfilesPanel {
 
         for id in to_check {
             self.spawn_check(n.profile.clone(), id);
+        }
+        for (id, model) in to_set_model {
+            match profiles::update(&n.profile, &id, None, None, Some(&model), None, None) {
+                Ok(info) => {
+                    let shown = if info.model.is_empty() {
+                        "по умолчанию"
+                    } else {
+                        info.model.as_str()
+                    };
+                    self.notice = format!("Профиль «{}»: модель {shown}", info.name);
+                    self.reload(n);
+                }
+                Err(e) => self.notice = format!("Ошибка обновления: {e:#}"),
+            }
         }
         for (id, allow_web) in to_toggle_web {
             if let Err(e) =

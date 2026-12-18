@@ -693,6 +693,21 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
         .filter(|s| !s.is_empty())
         .collect();
     match segs.as_slice() {
+        ["api", "v1", "agent", "tools", "call"] => {
+            if req.method != "POST" {
+                let _ = write_error(
+                    stream,
+                    405,
+                    "METHOD_NOT_ALLOWED",
+                    "Недопустимый HTTP-метод.",
+                    false,
+                    json!({}),
+                );
+                return;
+            }
+            let (status, body) = crate::agent::mcp::api_call(&node, &req.body, client_hdr);
+            let _ = write_json(stream, status, &[], &body.to_string());
+        }
         ["api", "v1", "devices", dev_id] => match req.method.as_str() {
             "GET" => handle_get_device(&node, dev_id, stream),
             "PATCH" | "PUT" => {

@@ -2,6 +2,7 @@
 //! - OpenAI-совместимый (LM Studio, Ollama, llama.cpp, vLLM, хаб BlackFox, OpenAI, Mistral, OpenRouter)
 //! - Anthropic Messages API
 //! - Google Gemini API
+//! - CLI по подписке (Claude Code, Codex) — см. `cli.rs`
 
 use crate::agent::{
     Attachment,
@@ -72,7 +73,7 @@ fn is_text_mime(mime: &str, name: &str) -> bool {
     .any(|ext| lower.ends_with(ext))
 }
 
-fn is_image_mime(mime: &str) -> bool {
+pub(crate) fn is_image_mime(mime: &str) -> bool {
     let m = mime.to_ascii_lowercase();
     matches!(
         m.as_str(),
@@ -80,7 +81,7 @@ fn is_image_mime(mime: &str) -> bool {
     )
 }
 
-fn attachment_text_block(att: &Attachment) -> String {
+pub(crate) fn attachment_text_block(att: &Attachment) -> String {
     if is_text_mime(&att.mime, &att.name) {
         let preview = String::from_utf8_lossy(&att.bytes);
         let clipped: String = preview.chars().take(32_000).collect();
@@ -115,6 +116,17 @@ pub fn stream_turn(
             stream_anthropic(profile, system_prompt, history, tools, cancel, sink)
         }
         ProviderKind::Gemini => stream_gemini(profile, system_prompt, history, tools, cancel, sink),
+        ProviderKind::ClaudeCli | ProviderKind::CodexCli | ProviderKind::VibeCli => {
+            crate::agent::cli::stream_turn(
+                profile.kind,
+                &profile.model,
+                system_prompt,
+                history,
+                tools,
+                cancel,
+                sink,
+            )
+        }
     };
     res.map_err(|e| anyhow::anyhow!("{}", redact_secrets(&format!("{e:#}"), &[secret])))
 }

@@ -325,6 +325,7 @@ impl Node {
         update.incoming.retain(|d| d.peer.key != key);
         update.outgoing.retain(|d| d.peer.key != key);
         update.link_allowed_peers.retain(|k| k != &key);
+        update.agent_trusted_peers.retain(|k| k != &key);
         self.integration
             .cancel_jobs_for_device(key, "trust_revoked");
         self.integration.set_workload(key, None);
@@ -724,6 +725,8 @@ impl Node {
             // Команды и правки агента на этом ПК — как Console/Write: вне режима единого
             // компьютера владелец подтверждает каждую (режимы доступа агента действуют только
             // на стороне того, кто его запустил, и не заменяют согласия владельца этого ПК).
+            // «Доверенная пара» (включается владельцем этого ПК в его интерфейсе) снимает подтверждение;
+            // жёсткие запреты агента проверяются в serve_agent_rpc в любом случае.
             if session.is_none()
                 && matches!(
                     r,
@@ -733,7 +736,20 @@ impl Node {
                         | Request::AgentRollback { .. }
                 )
             {
-                self.ask(key, addr.to_string(), &r)?;
+                if self.agent_trusted(key) {
+                    let kind = match &r {
+                        Request::AgentShell { .. } => "команда",
+                        Request::AgentWriteFile { .. } => "запись файла",
+                        Request::AgentEditFile { .. } => "правка файла",
+                        _ => "откат правки",
+                    };
+                    self.audit(&format!(
+                        "{} агент · {kind} без подтверждения (доверенная пара)",
+                        code(&key)
+                    ))?;
+                } else {
+                    self.ask(key, addr.to_string(), &r)?;
+                }
                 check()?;
             }
             let r = match crate::agent::tools::serve_agent_rpc(self, c, r, &check, key, addr)? {

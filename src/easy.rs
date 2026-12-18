@@ -242,6 +242,22 @@ impl App {
                 if let Some(d) = outgoing.iter().find(|d| d.peer.key == p.key) {
                     ui.label(format!("Доступ к удалённому ПК · {}", level(d.access)));
                 }
+                if let Some(d) = grant
+                    && d.access != Access::Monitor
+                {
+                    let mut trusted = n.settings.lock().unwrap().agent_trusted_peers.contains(&p.key);
+                    if ui
+                        .checkbox(
+                            &mut trusted,
+                            "Доверенная пара: агент с этого ПК работает здесь без подтверждений",
+                        )
+                        .on_hover_text("Команды и правки файлов агента, запущенного на том ПК, выполняются на этом без вопросов владельцу. Запреты (антивирус, брандмауэр, UAC) действуют всегда. Включайте только для своего ПК.")
+                        .changed()
+                        && let Err(e) = n.set_agent_trusted(p.key, trusted)
+                    {
+                        self.status = e.to_string();
+                    }
+                }
                 if grant.is_some() || outgoing.iter().any(|d| d.peer.key == p.key) {
                     let mut allow_peer = n.allow_link_peer_local(p.key);
                     ui.horizontal_wrapped(|ui| {

@@ -112,6 +112,22 @@ impl Default for AgentWindow {
     }
 }
 
+const UI_STATE_FILE: &str = "agent-ui.json";
+
+/// Выбранный режим доступа запоминается между запусками (в профиле OnePC, без секретов).
+fn load_mode(dir: &std::path::Path) -> Option<AccessMode> {
+    let raw = std::fs::read(dir.join(UI_STATE_FILE)).ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&raw).ok()?;
+    serde_json::from_value(v.get("mode")?.clone()).ok()
+}
+
+fn save_mode(dir: &std::path::Path, mode: AccessMode) {
+    let _ = std::fs::write(
+        dir.join(UI_STATE_FILE),
+        serde_json::json!({ "mode": mode }).to_string(),
+    );
+}
+
 /// Вложение для `Session` из подготовленного файла: текстовые представления (CSV, XLSX)
 /// идут моделям как Markdown, картинки и прочее — как есть.
 fn to_attachment(p: crate::attach::Prepared) -> Attachment {
@@ -140,6 +156,11 @@ impl AgentWindow {
     }
 
     fn reload_profiles(&mut self, n: &Node) {
+        if !self.loaded
+            && let Some(m) = load_mode(&n.profile)
+        {
+            self.mode = m;
+        }
         self.profiles = profiles::list(&n.profile).unwrap_or_default();
         if !self.profiles.iter().any(|p| p.id == self.profile) {
             self.profile = self
@@ -410,10 +431,11 @@ impl AgentWindow {
                         ui.selectable_value(&mut self.mode, m, m.label());
                     }
                 });
-            if mode != self.mode
-                && let Some(s) = &self.session
-            {
-                s.set_mode(self.mode);
+            if mode != self.mode {
+                save_mode(&n.profile, self.mode);
+                if let Some(s) = &self.session {
+                    s.set_mode(self.mode);
+                }
             }
             if ui.checkbox(&mut self.allow_web, "Веб-запросы").changed()
                 && let Some(s) = &self.session
@@ -431,7 +453,7 @@ impl AgentWindow {
         if self.mode == AccessMode::Full {
             ui.colored_label(
                 Color32::from_rgb(230, 170, 60),
-                "Полный доступ: агент выполняет команды без вопросов на этом ПК. На других ПК вне единого режима их владелец всё равно подтверждает каждую команду.",
+                "Полный доступ: агент выполняет команды без вопросов на этом ПК. На других ПК без «доверенной пары» (включается на том ПК) или единого режима их владелец подтверждает каждую команду.",
             );
         }
         ui.separator();

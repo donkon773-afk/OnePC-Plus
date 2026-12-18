@@ -1,6 +1,7 @@
 //! Профили нейросетей: шаблоны (OpenAI-совместимый, LM Studio, Ollama, llama.cpp, vLLM,
-//! хаб BlackFox, Anthropic, OpenAI, Mistral, Google Gemini, OpenRouter), хранение ключей
-//! под Windows DPAPI + приватный NTFS ACL и автопроверка «подключено / модель / ошибка».
+//! хаб BlackFox, Anthropic, OpenAI, Mistral, Google Gemini, OpenRouter, а также CLI по подписке —
+//! Claude Code и Codex), хранение ключей под Windows DPAPI + приватный NTFS ACL и автопроверка
+//! «подключено / модель / ошибка».
 
 use crate::{
     agent::http::{CancelToken, HttpRequest, parse_url, send_bytes},
@@ -28,6 +29,12 @@ pub enum ProviderKind {
     Mistral,
     Gemini,
     OpenRouter,
+    /// Claude Code CLI (`claude`) по подписке, без API-ключа.
+    ClaudeCli,
+    /// Codex CLI (`codex`) по подписке ChatGPT, без API-ключа.
+    CodexCli,
+    /// Mistral Vibe CLI (`vibe`) по подписке Mistral.
+    VibeCli,
 }
 
 impl ProviderKind {
@@ -39,7 +46,15 @@ impl ProviderKind {
             Self::Mistral => "Mistral",
             Self::Gemini => "Google Gemini",
             Self::OpenRouter => "OpenRouter",
+            Self::ClaudeCli => "Claude Code CLI",
+            Self::CodexCli => "Codex CLI",
+            Self::VibeCli => "Mistral Vibe CLI",
         }
+    }
+
+    /// Провайдер — локальная программа CLI, а не HTTP API: адреса и ключа у него нет.
+    pub fn is_cli(self) -> bool {
+        matches!(self, Self::ClaudeCli | Self::CodexCli | Self::VibeCli)
     }
 }
 
@@ -166,6 +181,36 @@ const TEMPLATES: &[TemplateInfo] = &[
         needs_key: true,
         is_local: false,
         hint: "Шлюз OpenRouter (ключ sk-or-...)",
+    },
+    TemplateInfo {
+        id: "claude_cli",
+        label: "Claude Code CLI (подписка)",
+        kind: ProviderKind::ClaudeCli,
+        default_base_url: "cli:claude",
+        default_model: "",
+        needs_key: false,
+        is_local: false,
+        hint: "Программа claude на этом ПК: работает по подписке Claude без API-ключа (вход: claude auth login)",
+    },
+    TemplateInfo {
+        id: "codex_cli",
+        label: "Codex CLI (подписка)",
+        kind: ProviderKind::CodexCli,
+        default_base_url: "cli:codex",
+        default_model: "",
+        needs_key: false,
+        is_local: false,
+        hint: "Программа codex на этом ПК: работает по подписке ChatGPT без API-ключа (вход: codex login)",
+    },
+    TemplateInfo {
+        id: "vibe_cli",
+        label: "Mistral Vibe CLI (подписка)",
+        kind: ProviderKind::VibeCli,
+        default_base_url: "cli:vibe",
+        default_model: "",
+        needs_key: false,
+        is_local: false,
+        hint: "Программа vibe на этом ПК: работает по подписке Mistral без ключа в OnePC (вход: vibe --setup)",
     },
 ];
 
@@ -344,12 +389,17 @@ pub fn create_from_template(
 ) -> Result<ProfileInfo> {
     let tpl = find_template(template_id)
         .with_context(|| format!("Неизвестный шаблон нейросети {template_id:?}"))?;
-    let final_url = normalize_base_url(
-        base_url
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or(tpl.default_base_url),
-    )?;
+    // У CLI нет адреса: «адрес» — фиксированная метка программы.
+    let final_url = if tpl.kind.is_cli() {
+        tpl.default_base_url.to_string()
+    } else {
+        normalize_base_url(
+            base_url
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(tpl.default_base_url),
+        )?
+    };
     let final_name = name
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -360,7 +410,15 @@ pub fn create_from_template(
         .filter(|s| !s.is_empty())
         .unwrap_or(tpl.default_model)
         .to_string();
-    let final_key = api_key.unwrap_or("").trim().to_string();
+    if tpl.kind.is_cli() {
+        crate::agent::cli::validate_model(&final_model)?;
+    }
+    // CLI работает по подписке: ключ не нужен и не сохраняется.
+    let final_key = if tpl.kind.is_cli() {
+        String::new()
+    } else {
+        api_key.unwrap_or("").trim().to_string()
+    };
     if tpl.needs_key {
         ensure!(
             !final_key.is_empty(),
@@ -404,13 +462,20 @@ pub fn update(
     if let Some(n) = name.map(str::trim).filter(|s| !s.is_empty()) {
         p.name = n.to_string();
     }
-    if let Some(u) = base_url.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(u) = base_url.map(str::trim).filter(|s| !s.is_empty())
+        && !p.kind.is_cli()
+    {
         p.base_url = normalize_base_url(u)?;
     }
     if let Some(m) = model {
+        if p.kind.is_cli() {
+            crate::agent::cli::validate_model(m)?;
+        }
         p.model = m.trim().to_string();
     }
-    if let Some(k) = new_api_key {
+    if let Some(k) = new_api_key
+        && !p.kind.is_cli()
+    {
         p.api_key = k.trim().to_string();
     }
     if let Some(w) = allow_web {
@@ -487,6 +552,9 @@ pub fn check_connection(
     api_key: &str,
     cancel: Option<&Arc<CancelToken>>,
 ) -> CheckResult {
+    if kind.is_cli() {
+        return crate::agent::cli::check(kind, model);
+    }
     let secret = api_key.trim();
     let clean_err = |msg: String| redact_secrets(&msg, &[secret]);
     let base = match normalize_base_url(base_url) {
@@ -528,6 +596,9 @@ pub fn check_connection(
                 headers.push(("x-goog-api-key".into(), secret.to_string()));
             }
             format!("{base}/models")
+        }
+        ProviderKind::ClaudeCli | ProviderKind::CodexCli | ProviderKind::VibeCli => {
+            unreachable!("CLI проверяется выше")
         }
     };
 

@@ -35,6 +35,12 @@ pub struct Settings {
     pub link_allowed_peers: Vec<Key>,
     #[serde(default)]
     pub link_install_dir: Option<String>,
+    /// «Доверенная пара»: агенту с этих ПК команды и правки здесь разрешены без подтверждения владельца.
+    #[serde(default)]
+    pub agent_trusted_peers: Vec<Key>,
+    /// Приложениям нейросетей разрешено вызывать инструменты агента через MCP (`onepc-plus.exe mcp`).
+    #[serde(default)]
+    pub agent_mcp_enabled: bool,
 }
 
 fn checked(ok: i32) -> Result<()> {
@@ -161,6 +167,8 @@ impl Settings {
             allow_link_local: false,
             link_allowed_peers: vec![],
             link_install_dir: None,
+            agent_trusted_peers: vec![],
+            agent_mcp_enabled: false,
         };
         data.save(dir)?;
         Ok(data)

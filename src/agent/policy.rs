@@ -1,6 +1,10 @@
 //! Политика безопасности агента: режимы доступа, классификация опасных операций
 //! и жёсткие запреты (антивирус, брандмауэр, UAC, обход защиты).
 
+use crate::{
+    node::{Access, Node},
+    wire::{Key, code},
+};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -388,5 +392,75 @@ pub fn needs_approval(mode: AccessMode, dangerous: bool) -> bool {
         AccessMode::AskAll => true,
         AccessMode::AskDangerous => dangerous,
         AccessMode::Full => false,
+    }
+}
+
+impl Node {
+    /// «Доверенная пара»: агент с этого сопряжённого ПК выполняет команды и правки здесь без подтверждения
+    /// владельца. Действует, только пока у того ПК остаётся доступ к этому (не «наблюдение»).
+    pub fn agent_trusted(&self, key: Key) -> bool {
+        self.settings
+            .lock()
+            .unwrap()
+            .agent_trusted_peers
+            .contains(&key)
+            && self
+                .grants
+                .lock()
+                .unwrap()
+                .get(&key)
+                .is_some_and(|g| g.0 != Access::Monitor)
+            && !self.stopped()
+    }
+
+    /// Переключатель только для интерфейса этого ПК: удалённая сторона и API его не меняют.
+    pub fn set_agent_trusted(&self, key: Key, trusted: bool) -> Result<()> {
+        {
+            let mut s = self.settings.lock().unwrap();
+            let mut next = s.clone();
+            next.agent_trusted_peers.retain(|k| k != &key);
+            if trusted {
+                next.agent_trusted_peers.push(key);
+            }
+            next.save(&self.profile)?;
+            *s = next;
+        }
+        self.audit(&format!(
+            "Доверенная пара для агента с {}: {}",
+            code(&key),
+            if trusted {
+                "включена"
+            } else {
+                "выключена"
+            }
+        ))?;
+        Ok(())
+    }
+}
+
+impl Node {
+    /// Разрешён ли приложениям нейросетей (MCP) вызов инструментов агента через локальный API.
+    pub fn agent_mcp_enabled(&self) -> bool {
+        self.settings.lock().unwrap().agent_mcp_enabled && !self.stopped()
+    }
+
+    /// Переключатель только для интерфейса: API и MCP его не меняют.
+    pub fn set_agent_mcp(&self, enabled: bool) -> Result<()> {
+        {
+            let mut s = self.settings.lock().unwrap();
+            let mut next = s.clone();
+            next.agent_mcp_enabled = enabled;
+            next.save(&self.profile)?;
+            *s = next;
+        }
+        self.audit(&format!(
+            "Доступ приложений нейросетей (MCP): {}",
+            if enabled {
+                "включён"
+            } else {
+                "выключен"
+            }
+        ))?;
+        Ok(())
     }
 }

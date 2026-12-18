@@ -802,6 +802,17 @@ impl App {
     }
 }
 fn main() -> eframe::Result {
+    // `onepc-plus.exe mcp` — stdio-сервер MCP для приложений нейросетей, без окна.
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        let code = match agent::mcp::serve_stdio() {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("onepc-plus mcp: {e:#}");
+                1
+            }
+        };
+        std::process::exit(code);
+    }
     release::cli();
     service::cli();
     let options = eframe::NativeOptions {
