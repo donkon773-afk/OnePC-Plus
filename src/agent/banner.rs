@@ -39,7 +39,7 @@ impl NativeBanner {
                 use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
                 const VK_F8: u32 = 0x77;
                 let hotkey_ok = RegisterHotKey(null_mut(), 88, MOD_CONTROL | MOD_ALT, VK_F8) != 0;
-                let title: Vec<u16> = "OnePC Plus · Работает агент · Стоп (Ctrl+Alt+F8)\0"
+                let title: Vec<u16> = crate::i18n::tr("OnePC Plus · Работает агент · Стоп (Ctrl+Alt+F8)\0")
                     .encode_utf16()
                     .collect();
                 let hwnd = CreateWindowExW(

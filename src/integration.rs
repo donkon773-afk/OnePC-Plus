@@ -1125,9 +1125,9 @@ impl Node {
             if !fetched {
                 if let Some(e) = last_err {
                     let msg = e.to_string();
-                    if msg.contains(crate::i18n::tr("подпис"))
+                    if crate::i18n::contains_any(&msg, "подпис")
                         || msg.contains("manifest_expired")
-                        || msg.contains(crate::i18n::tr("откат"))
+                        || crate::i18n::contains_any(&msg, "откат")
                         || msg.contains("SHA-256")
                     {
                         bail!("UPDATE_VERIFICATION_FAILED: {msg}");

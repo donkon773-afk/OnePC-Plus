@@ -111,17 +111,17 @@ impl CliTool {
 
     fn install_hint(self) -> &'static str {
         match self {
-            Self::Claude => "Установите: npm i -g @anthropic-ai/claude-code",
-            Self::Codex => "Установите: npm i -g @openai/codex",
-            Self::Vibe => "Установите Mistral Vibe (uv tool install mistral-vibe)",
+            Self::Claude => crate::i18n::tr("Установите: npm i -g @anthropic-ai/claude-code"),
+            Self::Codex => crate::i18n::tr("Установите: npm i -g @openai/codex"),
+            Self::Vibe => crate::i18n::tr("Установите Mistral Vibe (uv tool install mistral-vibe)"),
         }
     }
 
     fn login_hint(self) -> &'static str {
         match self {
-            Self::Claude => "выполните в терминале: claude auth login",
-            Self::Codex => "выполните в терминале: codex login",
-            Self::Vibe => "выполните в терминале: vibe --setup",
+            Self::Claude => crate::i18n::tr("выполните в терминале: claude auth login"),
+            Self::Codex => crate::i18n::tr("выполните в терминале: codex login"),
+            Self::Vibe => crate::i18n::tr("выполните в терминале: vibe --setup"),
         }
     }
 }

@@ -131,8 +131,8 @@ pub fn put_chunk(node: &Node, p: Peer, hash: &str, data: &[u8]) -> Result<()> {
 /// Старый узел без `Cas*` отвечает ошибкой версии протокола.
 pub fn unsupported(e: &anyhow::Error) -> bool {
     let s = e.to_string();
-    s.contains(crate::i18n::tr("Несовместимая версия"))
-        || s.contains(crate::i18n::tr("Неизвестная операция"))
+    crate::i18n::contains_any(&s, "Несовместимая версия")
+        || crate::i18n::contains_any(&s, "Неизвестная операция")
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]

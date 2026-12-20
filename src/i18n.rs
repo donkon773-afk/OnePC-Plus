@@ -265,6 +265,18 @@ fn cache() -> &'static Mutex<HashMap<String, String>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Does `hay` contain `ru` in any interface language? For checks on messages
+/// that may come from another PC (or an earlier run) in a different language.
+pub fn contains_any(hay: &str, ru: &'static str) -> bool {
+    if hay.contains(ru) {
+        return true;
+    }
+    match catalog().plain.get(ru) {
+        Some(e) => (!e.en.is_empty() && hay.contains(e.en)) || (!e.uk.is_empty() && hay.contains(e.uk)),
+        None => false,
+    }
+}
+
 /// Translate a string literal.
 pub fn tr(ru: &'static str) -> &'static str {
     match lang() {

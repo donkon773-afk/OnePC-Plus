@@ -1226,7 +1226,7 @@ fn handle_start_agent(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: 
 }
 
 fn map_error_code(msg: &str, default_code: &str) -> &'static str {
-    if msg.contains("USER_REJECTED") || msg.contains(crate::i18n::tr("Отклонено владельцем"))
+    if msg.contains("USER_REJECTED") || crate::i18n::contains_any(msg, "Отклонено владельцем")
     {
         "USER_REJECTED"
     } else if msg.contains("LINK_NOT_ALLOWED") {
@@ -1239,14 +1239,14 @@ fn map_error_code(msg: &str, default_code: &str) -> &'static str {
         "PACKAGE_UNAVAILABLE"
     } else if msg.contains("UPDATE_VERIFICATION_FAILED")
         || msg.contains("manifest_expired")
-        || msg.contains(crate::i18n::tr("подпис"))
-        || msg.contains(crate::i18n::tr("откат"))
+        || crate::i18n::contains_any(msg, "подпис")
+        || crate::i18n::contains_any(msg, "откат")
         || msg.contains("SHA-256")
     {
         "UPDATE_VERIFICATION_FAILED"
     } else if msg.contains("AGENT_START_TIMEOUT") {
         "AGENT_START_TIMEOUT"
-    } else if msg.contains("INSUFFICIENT_ACCESS") || msg.contains(crate::i18n::tr("администратора"))
+    } else if msg.contains("INSUFFICIENT_ACCESS") || crate::i18n::contains_any(msg, "администратора")
     {
         "INSUFFICIENT_ACCESS"
     } else {
