@@ -12,6 +12,7 @@ mod dashboard;
 mod desktop;
 mod discovery;
 mod easy;
+mod i18n;
 mod integration;
 mod integration_http;
 mod jobs;
@@ -138,7 +139,7 @@ impl App {
             addr: String::new(),
             waiting: None,
             confirm: None,
-            status: "Запуск узла".into(),
+            status: crate::i18n::tr("Запуск узла").into(),
             remote_path: String::new(),
             local_path: String::new(),
             entries: vec![],
@@ -159,7 +160,8 @@ impl App {
         let tx = self.tx.clone();
         let n = self.node.clone().unwrap();
         self.busy = true;
-        self.status = "Выполняется · проверьте запросы на втором устройстве".into();
+        self.status =
+            crate::i18n::tr("Выполняется · проверьте запросы на втором устройстве").into();
         thread::spawn(move || {
             let _ = tx.send(work(n));
         });
@@ -185,9 +187,9 @@ impl App {
             }
             self.waiting = None;
             self.busy = false;
-            self.status = "Готово".into();
+            self.status = crate::i18n::tr("Готово").into();
             match event {
-                Err(e) => self.status = format!("Ошибка · {e:#}"),
+                Err(e) => self.status = crate::i18n::trs(format!("Ошибка · {e:#}")),
                 Ok(Event::Pair(peer, access)) => {
                     if !self
                         .node
@@ -208,7 +210,7 @@ impl App {
                     self.selected = self.remotes.len() - 1;
                     self.clear_selection();
 
-                    self.status = format!("Подключено {}", peer.addr);
+                    self.status = crate::i18n::trs(format!("Подключено {}", peer.addr));
                 }
                 Ok(Event::Done(p, v))
                     if self.remotes.get(self.selected).is_some_and(|r| r.peer == p) =>
@@ -267,28 +269,28 @@ impl App {
         self.pending = None;
     }
     fn browser(&mut self, ui: &mut Ui, p: Peer) {
-        field(ui, "На узле", &mut self.remote_path);
-        field(ui, "На этом ПК", &mut self.local_path);
-        ui.small("Для копирования укажите два полных пути, включая имя файла. Назначение должно быть новым.");
+        field(ui, crate::i18n::tr("На узле"), &mut self.remote_path);
+        field(ui, crate::i18n::tr("На этом ПК"), &mut self.local_path);
+        ui.small(crate::i18n::tr("Для копирования укажите два полных пути, включая имя файла. Назначение должно быть новым."));
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Диски").clicked() {
+            if ui.button(crate::i18n::tr("Диски")).clicked() {
                 self.remote_path.clear();
                 self.request(p, Request::List(String::new()));
             }
-            if ui.button("Вверх").clicked() {
+            if ui.button(crate::i18n::tr("Вверх")).clicked() {
                 self.remote_path = Path::new(&self.remote_path)
                     .parent()
                     .map(|v| v.display().to_string())
                     .unwrap_or_default();
                 self.request(p, Request::List(self.remote_path.clone()));
             }
-            if ui.button("Открыть папку").clicked() {
+            if ui.button(crate::i18n::tr("Открыть папку")).clicked() {
                 self.request(p, Request::List(self.remote_path.clone()));
             }
-            if ui.button("Скачать").clicked() {
+            if ui.button(crate::i18n::tr("Скачать")).clicked() {
                 self.request(p, Request::Read(self.remote_path.clone()));
             }
-            if ui.button("Отправить").clicked() {
+            if ui.button(crate::i18n::tr("Отправить")).clicked() {
                 match checked(&self.local_path).and_then(|p| Ok(p.metadata()?.len())) {
                     Ok(n) => self.request(p, Request::Write(self.remote_path.clone(), n)),
                     Err(e) => self.status = e.to_string(),
@@ -298,7 +300,7 @@ impl App {
                 .node
                 .as_ref()
                 .is_some_and(|n| n.mode.permit(p.key, &Request::Windows).is_some())
-                && ui.button("Отправить в Inbox").clicked()
+                && ui.button(crate::i18n::tr("Отправить в Inbox")).clicked()
             {
                 let file = checked(&self.local_path).and_then(|path| {
                     anyhow::ensure!(path.is_file(), "Укажите локальный файл");
@@ -310,8 +312,10 @@ impl App {
                     Err(e) => self.status = e.to_string(),
                 }
             }
-            for (upload, label) in [(false, "Скачать папку"), (true, "Отправить папку")]
-            {
+            for (upload, label) in [
+                (false, crate::i18n::tr("Скачать папку")),
+                (true, crate::i18n::tr("Отправить папку")),
+            ] {
                 if ui.button(label).clicked() {
                     let (local, remote) = (self.local_path.clone(), self.remote_path.clone());
                     self.background(move |n| {
@@ -319,7 +323,7 @@ impl App {
                     });
                 }
             }
-            if ui.button("Удалить…").clicked() {
+            if ui.button(crate::i18n::tr("Удалить…")).clicked() {
                 self.pending = Some((p, Request::Delete(self.remote_path.clone())));
             }
         });
@@ -346,11 +350,11 @@ impl App {
             });
     }
     fn processes(&mut self, ui: &mut Ui, p: Peer) {
-        field(ui, "Путь к EXE", &mut self.exe);
-        ui.label("Аргументы · по одному в строке");
+        field(ui, crate::i18n::tr("Путь к EXE"), &mut self.exe);
+        ui.label(crate::i18n::tr("Аргументы · по одному в строке"));
         ui.text_edit_multiline(&mut self.args);
         ui.horizontal(|ui| {
-            if ui.button("Запустить…").clicked() {
+            if ui.button(crate::i18n::tr("Запустить…")).clicked() {
                 self.pending = Some((
                     p,
                     Request::Run(
@@ -359,15 +363,15 @@ impl App {
                     ),
                 ));
             }
-            if ui.button("Обновить список").clicked() {
+            if ui.button(crate::i18n::tr("Обновить список")).clicked() {
                 self.request(p, Request::Processes);
             }
         });
-        field(ui, "Фильтр", &mut self.filter);
+        field(ui, crate::i18n::tr("Фильтр"), &mut self.filter);
         for row in &self.procs {
             if row.2.to_lowercase().contains(&self.filter.to_lowercase()) {
                 ui.horizontal(|ui| {
-                    if ui.small_button("Остановить…").clicked() {
+                    if ui.small_button(crate::i18n::tr("Остановить…")).clicked() {
                         self.pending = Some((p, Request::Stop(row.clone())));
                     }
                     ui.monospace(format!("{:>7}   {}", row.0, row.2));
@@ -376,23 +380,23 @@ impl App {
         }
     }
     fn tasks(&mut self, ui: &mut Ui) {
-        ui.collapsing("Внешняя команда на этом исполнителе",|ui|{
-            ui.label("Полный путь к доверенному EXE и по одному аргументу в строке. Последним аргументом будет временный input.bin. Подтверждение каждого файла, таймаут 60 с.");
+        ui.collapsing(crate::i18n::tr("Внешняя команда на этом исполнителе"),|ui|{
+            ui.label(crate::i18n::tr("Полный путь к доверенному EXE и по одному аргументу в строке. Последним аргументом будет временный input.bin. Подтверждение каждого файла, таймаут 60 с."));
             field(ui,"EXE",&mut self.tool);
             ui.text_edit_multiline(&mut self.tool_args);
             let n=self.node.as_ref().unwrap();
             let mut tool=n.tool.lock().unwrap();
-            if ui.button("Назначить на сеанс").clicked(){*tool=Some((self.tool.clone(),self.tool_args.lines().map(String::from).collect()));}
-            if ui.button("Сбросить").clicked(){*tool=None;}
+            if ui.button(crate::i18n::tr("Назначить на сеанс")).clicked(){*tool=Some((self.tool.clone(),self.tool_args.lines().map(String::from).collect()));}
+            if ui.button(crate::i18n::tr("Сбросить")).clicked(){*tool=None;}
             if let Some(t)=tool.as_ref(){ui.monospace(format!("{t:?}"));}
         });
-        ui.heading("Исполнители");
+        ui.heading(crate::i18n::tr("Исполнители"));
         for r in &mut self.remotes {
             ui.checkbox(&mut r.worker, format!("{} · {}", r.peer.addr, r.access));
         }
-        ui.label(
+        ui.label(crate::i18n::tr(
             "Локальные файлы · полный путь в каждой строке. Содержимое передаётся выбранным узлам.",
-        );
+        ));
         ui.add(
             egui::TextEdit::multiline(&mut self.files)
                 .desired_width(f32::INFINITY)
@@ -401,17 +405,21 @@ impl App {
         ui.horizontal(|ui| {
             ui.radio_value(&mut self.job, Job::Sha256, "SHA-256");
             ui.radio_value(&mut self.job, Job::Sha512, "SHA-512");
-            ui.radio_value(&mut self.job, Job::Stress, "SHA-256 + 100 000 раундов");
+            ui.radio_value(
+                &mut self.job,
+                Job::Stress,
+                crate::i18n::tr("SHA-256 + 100 000 раундов"),
+            );
         });
         ui.radio_value(
             &mut self.job,
             Job::External,
-            "Внешняя команда исполнителя · вернуть код выхода",
+            crate::i18n::tr("Внешняя команда исполнителя · вернуть код выхода"),
         );
         ui.horizontal(|ui| {
             for (baseline, label) in [
-                (false, "Выполнить"),
-                (true, "Сравнить с локальным запуском"),
+                (false, crate::i18n::tr("Выполнить")),
+                (true, crate::i18n::tr("Сравнить с локальным запуском")),
             ] {
                 if ui
                     .add_enabled(
@@ -468,8 +476,8 @@ fn incoming(ui: &mut Ui, n: &Node) {
         let mut decision = None;
         egui::Modal::new(egui::Id::new(("incoming",q.key,q.since))).show(ui.ctx(),|ui|{
         ui.set_max_width(530.);
-        ui.heading(if q.pairing {"Запрос подключения"} else {"Запрос действия"});
-        ui.label(format!("От {} · ждёт подтверждения",q.source));
+        ui.heading(if q.pairing {crate::i18n::tr("Запрос подключения")} else {crate::i18n::tr("Запрос действия")});
+        ui.label(crate::i18n::trs(format!("От {} · ждёт подтверждения",q.source)));
         egui::ScrollArea::vertical()
             .max_height(130.)
             .show(ui, |ui| {
@@ -477,32 +485,32 @@ fn incoming(ui: &mut Ui, n: &Node) {
             });
 
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Отклонить").clicked() {
+            if ui.button(crate::i18n::tr("Отклонить")).clicked() {
                 decision = Some(None);
             }
             if q.pairing {
-                if ui.button("Разрешить · мониторинг").clicked() {
+                if ui.button(crate::i18n::tr("Разрешить · мониторинг")).clicked() {
                     decision = Some(Some(Access::Monitor));
                 }
                 if ui
                     .add_enabled(
                         admin(),
-                        egui::Button::new("Разрешить · полный"),
+                        egui::Button::new(crate::i18n::tr("Разрешить · полный")),
                     )
                     .clicked()
                 {
                     decision = Some(Some(Access::Full));
                 }
-                if ui.add_enabled(admin(),egui::Button::new("Разрешить · полный + управление окнами")).clicked(){
+                if ui.add_enabled(admin(),egui::Button::new(crate::i18n::tr("Разрешить · полный + управление окнами"))).clicked(){
                     decision=Some(Some(Access::Control));
                 }
-            } else if ui.button("Разрешить один раз").clicked() {
+            } else if ui.button(crate::i18n::tr("Разрешить один раз")).clicked() {
                 decision = Some(Some(Access::Full));
             }
         });
         if q.pairing {
-            if !admin(){ui.label("Для выдачи полного доступа запустите принимающий узел от администратора.");}
-            ui.label("Полный доступ разрешает чтение всех доступных файлов. Запись, удаление и управление процессами требуют подтверждения.");
+            if !admin(){ui.label(crate::i18n::tr("Для выдачи полного доступа запустите принимающий узел от администратора."));}
+            ui.label(crate::i18n::tr("Полный доступ разрешает чтение всех доступных файлов. Запись, удаление и управление процессами требуют подтверждения."));
         }
         });
         if let Some(a) = decision {
@@ -567,27 +575,28 @@ impl App {
             ui.add_space(7.);
             ui.horizontal_wrapped(|ui| {
                 ui.heading("OnePC Plus");
+                i18n::picker(ui);
                 if let Some(n) = &node {
                     ui.colored_label(Color32::LIGHT_GREEN, format!("●  {}", n.id.addr));
                     ui.label(if admin() {
-                        "Администратор"
+                        crate::i18n::tr("Администратор")
                     } else {
-                        "Пользователь"
+                        crate::i18n::tr("Пользователь")
                     });
-                    ui.label(format!(
+                    ui.label(crate::i18n::trs(format!(
                         "Входящих разрешений  {}",
                         n.grants.lock().unwrap().len()
-                    ));
+                    )));
                     if ui
                         .add_enabled(
                             !self.busy && self.pending.is_none(),
-                            egui::Button::new("Рабочий стол"),
+                            egui::Button::new(crate::i18n::tr("Рабочий стол")),
                         )
                         .clicked()
                     {
                         self.enter_desktop(ctx);
                     }
-                    if ui.button("Завершить сеанс").clicked() {
+                    if ui.button(crate::i18n::tr("Завершить сеанс")).clicked() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 }
@@ -603,37 +612,37 @@ impl App {
                             ui.horizontal_wrapped(|ui| {
                                 if let Some(w) = &self_workload {
                                     let model = if w.model_label.is_empty() {
-                                        "нейросеть"
+                                        crate::i18n::tr("нейросеть")
                                     } else {
                                         &w.model_label
                                     };
                                     let layers = if w.layers.is_empty() {
                                         String::new()
                                     } else {
-                                        format!(" · слои {}", w.layers)
+                                        crate::i18n::trs(format!(" · слои {}", w.layers))
                                     };
                                     ui.colored_label(
                                         Color32::from_rgb(255, 200, 90),
-                                        format!(
+                                        crate::i18n::trs(format!(
                                             "● BlackFox Link нагружает это устройство: {} · {model}{layers}",
                                             if w.engine.is_empty() { "Link" } else { &w.engine }
-                                        ),
+                                        )),
                                     );
                                 }
                                 if let Some((pid, _, port)) = managed {
                                     ui.colored_label(
                                         Color32::from_rgb(255, 220, 140),
-                                        format!(
+                                        crate::i18n::trs(format!(
                                             "Агент BlackFox Link запущен через OnePC (PID {pid}, порт {port})"
-                                        ),
+                                        )),
                                     );
-                                    if ui.button("Остановить агент Link").clicked()
+                                    if ui.button(crate::i18n::tr("Остановить агент Link")).clicked()
                                         && n.integration.stop_managed_agent()
                                     {
                                         let _ = n.audit(
-                                            "Агент BlackFox Link остановлен пользователем из панели OnePC",
+                                            crate::i18n::tr("Агент BlackFox Link остановлен пользователем из панели OnePC"),
                                         );
-                                        self.status = "Агент BlackFox Link остановлен".into();
+                                        self.status = crate::i18n::tr("Агент BlackFox Link остановлен").into();
                                     }
                                 }
                             });
@@ -647,14 +656,14 @@ impl App {
                             ui.horizontal_wrapped(|ui| {
                                 ui.colored_label(
                                     Color32::from_rgb(130, 235, 255),
-                                    format!(
+                                    crate::i18n::trs(format!(
                                         "● Действует агент OnePC: {agent_label} · горячая клавиша Ctrl+Alt+F8"
-                                    ),
+                                    )),
                                 );
-                                if ui.button("Стоп").clicked() {
+                                if ui.button(crate::i18n::tr("Стоп")).clicked() {
                                     n.agent.stop_all();
-                                    let _ = n.audit("Агент остановлен пользователем с плашки OnePC");
-                                    self.status = "Агент остановлен".into();
+                                    let _ = n.audit(crate::i18n::tr("Агент остановлен пользователем с плашки OnePC"));
+                                    self.status = crate::i18n::tr("Агент остановлен").into();
                                 }
                             });
                         });
@@ -675,14 +684,14 @@ impl App {
                 .show(ctx, |ui| {
                     ui.add_space(14.);
                     for (i, name) in [
-                        "Устройства",
-                        "Мониторинг",
-                        "Файлы",
-                        "Процессы",
-                        "Вычисления",
-                        "Нейросети",
-                        "Журнал",
-                        "Агент",
+                        crate::i18n::tr("Устройства"),
+                        crate::i18n::tr("Мониторинг"),
+                        crate::i18n::tr("Файлы"),
+                        crate::i18n::tr("Процессы"),
+                        crate::i18n::tr("Вычисления"),
+                        crate::i18n::tr("Нейросети"),
+                        crate::i18n::tr("Журнал"),
+                        crate::i18n::tr("Агент"),
                     ]
                     .iter()
                     .enumerate()
@@ -705,13 +714,13 @@ impl App {
             return;
         };
         if let Some((p, r)) = self.pending.clone() {
-            ui.heading(format!("Подтверждение · {}", p.addr));
+            ui.heading(crate::i18n::trs(format!("Подтверждение · {}", p.addr)));
             ui.monospace(format!("{r:?}"));
             ui.horizontal(|ui| {
-                if ui.button("Отмена").clicked() {
+                if ui.button(crate::i18n::tr("Отмена")).clicked() {
                     self.pending = None;
                 }
-                if ui.button("Подтвердить").clicked() {
+                if ui.button(crate::i18n::tr("Подтвердить")).clicked() {
                     self.pending = None;
                     self.request(p, r);
                 }
@@ -744,12 +753,12 @@ impl App {
                         )
                         .cloned(),
                 );
-                ui.small(
+                ui.small(crate::i18n::tr(
                     "Сумма показаний. Несколько узлов на одном ПК учитывают одно железо повторно.",
-                );
+                ));
                 ui.separator();
                 ui.push_id("local", |ui| {
-                    ui.heading("Этот ПК");
+                    ui.heading(crate::i18n::tr("Этот ПК"));
                     details(ui, &self.local);
                 });
                 for r in &self.remotes {
@@ -763,7 +772,7 @@ impl App {
                         if r.online {
                             details(ui, &r.history);
                         } else {
-                            ui.label("Нет свежих данных");
+                            ui.label(crate::i18n::tr("Нет свежих данных"));
                         }
                     });
                 }
@@ -787,13 +796,15 @@ impl App {
                         }
                     });
                 } else {
-                    ui.label("Сначала добавьте устройство с полным доступом.");
+                    ui.label(crate::i18n::tr(
+                        "Сначала добавьте устройство с полным доступом.",
+                    ));
                 }
             }
             4 => self.tasks(ui),
             5 => self.ai_ui.render(ui, n),
             _ => {
-                ui.heading("Журнал · время Unix");
+                ui.heading(crate::i18n::tr("Журнал · время Unix"));
                 for line in n.events.lock().unwrap().iter() {
                     ui.monospace(line);
                 }
@@ -802,6 +813,7 @@ impl App {
     }
 }
 fn main() -> eframe::Result {
+    i18n::init();
     // `onepc-plus.exe mcp` — stdio-сервер MCP для приложений нейросетей, без окна.
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         let code = match agent::mcp::serve_stdio() {

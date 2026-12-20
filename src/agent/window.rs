@@ -242,7 +242,9 @@ impl AgentWindow {
                     ));
                 }
                 AgentEvent::Done => {}
-                AgentEvent::Stopped => self.items.push(Item::Note("Остановлено".into(), true)),
+                AgentEvent::Stopped => self
+                    .items
+                    .push(Item::Note(crate::i18n::tr("Остановлено").into(), true)),
                 AgentEvent::Error(e) => self.items.push(Item::Note(e, true)),
             }
         }
@@ -256,13 +258,18 @@ impl AgentWindow {
                     self.voice = Voice::Idle;
                 }
                 Bg::Text(Err(e)) => {
-                    self.items
-                        .push(Item::Note(format!("Голосовой ввод: {e}"), true));
+                    self.items.push(Item::Note(
+                        crate::i18n::trs(format!("Голосовой ввод: {e}")),
+                        true,
+                    ));
                     self.voice = Voice::Idle;
                 }
                 Bg::Rollback(i, r) => {
                     if let Some(Item::File { undone, .. }) = self.items.get_mut(i) {
-                        *undone = Some(r.unwrap_or_else(|e| format!("Ошибка отката: {e}")));
+                        *undone =
+                            Some(r.unwrap_or_else(|e| {
+                                crate::i18n::trs(format!("Ошибка отката: {e}"))
+                            }));
                     }
                 }
             }
@@ -321,8 +328,8 @@ impl AgentWindow {
         match &self.voice {
             Voice::Idle => {
                 if ui
-                    .button("🎤 Голос")
-                    .on_hover_text("Надиктовать сообщение")
+                    .button(crate::i18n::tr("🎤 Голос"))
+                    .on_hover_text(crate::i18n::tr("Надиктовать сообщение"))
                     .clicked()
                 {
                     let tx = self.bg_tx.clone();
@@ -336,14 +343,19 @@ impl AgentWindow {
                     } else {
                         match crate::voice::start() {
                             Ok(r) => self.voice = Voice::Recording(r),
-                            Err(e) => self.items.push(Item::Note(format!("Микрофон: {e}"), true)),
+                            Err(e) => self
+                                .items
+                                .push(Item::Note(crate::i18n::trs(format!("Микрофон: {e}")), true)),
                         }
                     }
                 }
             }
             Voice::Recording(_) => {
                 if ui
-                    .button(RichText::new("⏹ Закончить запись").color(Color32::LIGHT_RED))
+                    .button(
+                        RichText::new(crate::i18n::tr("⏹ Закончить запись"))
+                            .color(Color32::LIGHT_RED),
+                    )
                     .clicked()
                     && let Voice::Recording(rec) = std::mem::replace(&mut self.voice, Voice::Busy)
                 {
@@ -365,9 +377,9 @@ impl AgentWindow {
             Voice::Busy => {
                 ui.spinner();
                 ui.label(if self.speech == Speech::Windows {
-                    "Говорите…"
+                    crate::i18n::tr("Говорите…")
                 } else {
-                    "Распознаю…"
+                    crate::i18n::tr("Распознаю…")
                 });
             }
         }
@@ -390,13 +402,13 @@ impl AgentWindow {
         }
 
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Агент");
+            ui.heading(crate::i18n::tr("Агент"));
             let current = self
                 .profiles
                 .iter()
                 .find(|p| p.id == self.profile)
                 .map(|p| format!("{} · {}", p.name, p.model))
-                .unwrap_or_else(|| "нет профиля".into());
+                .unwrap_or_else(|| crate::i18n::tr("нет профиля").into());
             let before = self.profile.clone();
             egui::ComboBox::from_id_salt("agent-profile")
                 .selected_text(current)
@@ -414,7 +426,7 @@ impl AgentWindow {
             }
             if ui
                 .small_button("⟳")
-                .on_hover_text("Обновить список нейросетей")
+                .on_hover_text(crate::i18n::tr("Обновить список нейросетей"))
                 .clicked()
             {
                 self.reload_profiles(n);
@@ -437,23 +449,27 @@ impl AgentWindow {
                     s.set_mode(self.mode);
                 }
             }
-            if ui.checkbox(&mut self.allow_web, "Веб-запросы").changed()
+            if ui
+                .checkbox(&mut self.allow_web, crate::i18n::tr("Веб-запросы"))
+                .changed()
                 && let Some(s) = &self.session
             {
                 s.set_allow_web(self.allow_web);
             }
-            if ui.button("Новый диалог").clicked() {
+            if ui.button(crate::i18n::tr("Новый диалог")).clicked() {
                 self.new_dialog();
             }
         });
         if self.profiles.is_empty() {
-            ui.label("Добавьте нейросеть на вкладке «Нейросети» — затем вернитесь сюда.");
+            ui.label(crate::i18n::tr(
+                "Добавьте нейросеть на вкладке «Нейросети» — затем вернитесь сюда.",
+            ));
             return;
         }
         if self.mode == AccessMode::Full {
             ui.colored_label(
                 Color32::from_rgb(230, 170, 60),
-                "Полный доступ: агент выполняет команды без вопросов на этом ПК. На других ПК без «доверенной пары» (включается на том ПК) или единого режима их владелец подтверждает каждую команду.",
+                crate::i18n::tr("Полный доступ: агент выполняет команды без вопросов на этом ПК. На других ПК без «доверенной пары» (включается на том ПК) или единого режима их владелец подтверждает каждую команду."),
             );
         }
         ui.separator();
@@ -472,22 +488,28 @@ impl AgentWindow {
                 for (i, item) in self.items.iter_mut().enumerate() {
                     match item {
                         Item::User(t, files) => {
-                            ui.label(RichText::new("Вы").strong());
+                            ui.label(RichText::new(crate::i18n::tr("Вы")).strong());
                             ui.label(t.as_str());
                             if !files.is_empty() {
                                 ui.small(format!("📎 {}", files.join(", ")));
                             }
                         }
                         Item::Assistant(t) => {
-                            ui.label(RichText::new("Агент").strong().color(Color32::LIGHT_BLUE));
+                            ui.label(
+                                RichText::new(crate::i18n::tr("Агент"))
+                                    .strong()
+                                    .color(Color32::LIGHT_BLUE),
+                            );
                             ui.label(t.as_str());
                         }
                         Item::Thinking(t) => {
-                            egui::CollapsingHeader::new(RichText::new("Размышления").weak())
-                                .id_salt(("think", i))
-                                .show(ui, |ui| {
-                                    ui.small(t.as_str());
-                                });
+                            egui::CollapsingHeader::new(
+                                RichText::new(crate::i18n::tr("Размышления")).weak(),
+                            )
+                            .id_salt(("think", i))
+                            .show(ui, |ui| {
+                                ui.small(t.as_str());
+                            });
                         }
                         Item::Tool {
                             id,
@@ -527,7 +549,8 @@ impl AgentWindow {
                                 ui.label(format!("✎ {path} · {device}"));
                                 match undone {
                                     None => {
-                                        if ui.small_button("Откатить").clicked() {
+                                        if ui.small_button(crate::i18n::tr("Откатить")).clicked()
+                                        {
                                             rollback = Some((i, device.clone(), backup.clone()));
                                         }
                                     }
@@ -536,7 +559,7 @@ impl AgentWindow {
                                     }
                                 }
                             });
-                            egui::CollapsingHeader::new("Изменения")
+                            egui::CollapsingHeader::new(crate::i18n::tr("Изменения"))
                                 .id_salt(("diff", i))
                                 .show(ui, |ui| {
                                     for line in diff.lines() {
@@ -560,21 +583,27 @@ impl AgentWindow {
                         } => {
                             egui::Frame::group(ui.style()).show(ui, |ui| {
                                 let title = if *dangerous {
-                                    RichText::new(format!("⚠ Опасное действие · {device}"))
-                                        .color(Color32::from_rgb(240, 140, 60))
+                                    RichText::new(crate::i18n::trs(format!(
+                                        "⚠ Опасное действие · {device}"
+                                    )))
+                                    .color(Color32::from_rgb(240, 140, 60))
                                 } else {
-                                    RichText::new(format!("Подтверждение · {device}"))
+                                    RichText::new(crate::i18n::trs(format!(
+                                        "Подтверждение · {device}"
+                                    )))
                                 };
                                 ui.label(title.strong());
                                 ui.monospace(summary.as_str());
                                 match answer {
                                     None => {
                                         ui.horizontal(|ui| {
-                                            if ui.button("Разрешить").clicked() {
+                                            if ui.button(crate::i18n::tr("Разрешить")).clicked()
+                                            {
                                                 *answer = Some(true);
                                                 answers.push((*request_id, true));
                                             }
-                                            if ui.button("Отклонить").clicked() {
+                                            if ui.button(crate::i18n::tr("Отклонить")).clicked()
+                                            {
                                                 *answer = Some(false);
                                                 answers.push((*request_id, false));
                                             }
@@ -582,9 +611,9 @@ impl AgentWindow {
                                     }
                                     Some(a) => {
                                         ui.small(if *a {
-                                            "Разрешено"
+                                            crate::i18n::tr("Разрешено")
                                         } else {
-                                            "Отклонено"
+                                            crate::i18n::tr("Отклонено")
                                         });
                                     }
                                 }
@@ -603,7 +632,7 @@ impl AgentWindow {
                 if self.running() {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.small("Агент работает…");
+                        ui.small(crate::i18n::tr("Агент работает…"));
                     });
                 }
             });
@@ -627,7 +656,11 @@ impl AgentWindow {
                 for (i, a) in self.attachments.iter().enumerate() {
                     if ui
                         .small_button(format!("📎 {} ✕", a.name))
-                        .on_hover_text(format!("{} · {} байт", a.mime, a.bytes.len()))
+                        .on_hover_text(crate::i18n::trs(format!(
+                            "{} · {} байт",
+                            a.mime,
+                            a.bytes.len()
+                        )))
                         .clicked()
                     {
                         remove = Some(i);
@@ -643,9 +676,9 @@ impl AgentWindow {
             egui::TextEdit::multiline(&mut self.input)
                 .desired_rows(3)
                 .desired_width(f32::INFINITY)
-                .hint_text(
+                .hint_text(crate::i18n::tr(
                     "Задача для агента. Ctrl+Enter — отправить. Файлы можно перетащить в окно.",
-                ),
+                )),
         );
         let ctrl_enter =
             edit.has_focus() && ui.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Enter));
@@ -654,7 +687,7 @@ impl AgentWindow {
                 && !self.profile.is_empty()
                 && (!self.input.trim().is_empty() || !self.attachments.is_empty());
             if (ui
-                .add_enabled(can_send, egui::Button::new("Отправить"))
+                .add_enabled(can_send, egui::Button::new(crate::i18n::tr("Отправить")))
                 .clicked()
                 || (ctrl_enter && can_send))
                 && let Some(node) = &node_arc
@@ -664,16 +697,20 @@ impl AgentWindow {
             if ui
                 .add_enabled(
                     running,
-                    egui::Button::new(RichText::new("■ Стоп").color(Color32::LIGHT_RED)),
+                    egui::Button::new(
+                        RichText::new(crate::i18n::tr("■ Стоп")).color(Color32::LIGHT_RED),
+                    ),
                 )
-                .on_hover_text("Остановить агента и его команды на всех устройствах (Ctrl+Alt+F8)")
+                .on_hover_text(crate::i18n::tr(
+                    "Остановить агента и его команды на всех устройствах (Ctrl+Alt+F8)",
+                ))
                 .clicked()
                 && let Some(s) = &self.session
             {
                 s.stop();
             }
             self.voice_button(ui);
-            if ui.button("Вставить из буфера").clicked() {
+            if ui.button(crate::i18n::tr("Вставить из буфера")).clicked() {
                 match crate::attach::from_clipboard() {
                     Ok(Some(p)) if p.mime.starts_with("image/") => {
                         self.attachments.push(to_attachment(p))
@@ -684,45 +721,49 @@ impl AgentWindow {
                         }
                     }
                     Ok(None) => {}
-                    Err(e) => self.items.push(Item::Note(format!("Буфер: {e}"), true)),
+                    Err(e) => self
+                        .items
+                        .push(Item::Note(crate::i18n::trs(format!("Буфер: {e}")), true)),
                 }
             }
             ui.add(
                 egui::TextEdit::singleline(&mut self.attach_path)
                     .desired_width(220.)
-                    .hint_text("Путь к файлу для вложения"),
+                    .hint_text(crate::i18n::tr("Путь к файлу для вложения")),
             );
-            if ui.button("Вложить").clicked() && !self.attach_path.trim().is_empty() {
+            if ui.button(crate::i18n::tr("Вложить")).clicked()
+                && !self.attach_path.trim().is_empty()
+            {
                 let p = std::mem::take(&mut self.attach_path);
                 self.add_file(Path::new(p.trim().trim_matches('"')));
             }
         });
-        egui::CollapsingHeader::new("Голосовой ввод: настройки")
+        egui::CollapsingHeader::new(crate::i18n::tr("Голосовой ввод: настройки"))
             .id_salt("voice-settings")
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.radio_value(
                         &mut self.speech,
                         Speech::Windows,
-                        "Распознавание Windows (ru-RU)",
+                        crate::i18n::tr("Распознавание Windows (ru-RU)"),
                     );
                     ui.radio_value(
                         &mut self.speech,
                         Speech::Whisper,
-                        "Whisper-совместимый сервер",
+                        crate::i18n::tr("Whisper-совместимый сервер"),
                     );
                 });
                 if self.speech == Speech::Whisper {
                     ui.horizontal(|ui| {
-                        ui.label("Адрес");
+                        ui.label(crate::i18n::tr("Адрес"));
                         ui.text_edit_singleline(&mut self.whisper_base);
-                        ui.label("Модель");
+                        ui.label(crate::i18n::tr("Модель"));
                         ui.add(
                             egui::TextEdit::singleline(&mut self.whisper_model).desired_width(120.),
                         );
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Ключ (если нужен, не сохраняется)");
+                        ui.label(crate::i18n::tr("Ключ (если нужен, не сохраняется)"));
                         ui.add(egui::TextEdit::singleline(&mut self.whisper_key).password(true));
                     });
                 }

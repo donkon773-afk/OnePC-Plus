@@ -21,9 +21,9 @@ pub enum AccessMode {
 impl AccessMode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::AskAll => "Спрашивать перед каждой командой",
-            Self::AskDangerous => "Спрашивать только опасное",
-            Self::Full => "Полный доступ без вопросов",
+            Self::AskAll => crate::i18n::tr("Спрашивать перед каждой командой"),
+            Self::AskDangerous => crate::i18n::tr("Спрашивать только опасное"),
+            Self::Full => crate::i18n::tr("Полный доступ без вопросов"),
         }
     }
 }
@@ -206,43 +206,71 @@ pub fn classify_tool(tool: &str, device: &str, args: &Value) -> (bool, String) {
     match tool {
         "read_file" => {
             let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-            (false, format!("[{device}] Чтение файла {p}"))
+            (
+                false,
+                crate::i18n::trs(format!("[{device}] Чтение файла {p}")),
+            )
         }
         "list_dir" => {
             let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-            let label = if p.is_empty() { "диски" } else { p };
-            (false, format!("[{device}] Список папки {label}"))
+            let label = if p.is_empty() {
+                crate::i18n::tr("диски")
+            } else {
+                p
+            };
+            (
+                false,
+                crate::i18n::trs(format!("[{device}] Список папки {label}")),
+            )
         }
         "search_files" => {
             let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
             let pat = args.get("pattern").and_then(|v| v.as_str()).unwrap_or("");
-            (false, format!("[{device}] Поиск {pat:?} в {p}"))
+            (
+                false,
+                crate::i18n::trs(format!("[{device}] Поиск {pat:?} в {p}")),
+            )
         }
-        "list_processes" => (false, format!("[{device}] Список процессов")),
-        "get_metrics" => (false, format!("[{device}] Замеры ресурсов")),
+        "list_processes" => (
+            false,
+            crate::i18n::trs(format!("[{device}] Список процессов")),
+        ),
+        "get_metrics" => (
+            false,
+            crate::i18n::trs(format!("[{device}] Замеры ресурсов")),
+        ),
         "rollback_file" => {
             let b = args.get("backup").and_then(|v| v.as_str()).unwrap_or("");
-            (false, format!("[{device}] Откат файла из копии {b}"))
+            (
+                false,
+                crate::i18n::trs(format!("[{device}] Откат файла из копии {b}")),
+            )
         }
         "write_file" => {
             let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
             let dangerous = is_system_path(p);
             let tag = if dangerous {
-                " (системная папка)"
+                crate::i18n::tr(" (системная папка)")
             } else {
                 ""
             };
-            (dangerous, format!("[{device}] Запись файла {p}{tag}"))
+            (
+                dangerous,
+                crate::i18n::trs(format!("[{device}] Запись файла {p}{tag}")),
+            )
         }
         "edit_file" => {
             let p = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
             let dangerous = is_system_path(p);
             let tag = if dangerous {
-                " (системная папка)"
+                crate::i18n::tr(" (системная папка)")
             } else {
                 ""
             };
-            (dangerous, format!("[{device}] Правка файла {p}{tag}"))
+            (
+                dangerous,
+                crate::i18n::trs(format!("[{device}] Правка файла {p}{tag}")),
+            )
         }
         "copy_between_devices" => {
             let s_dev = args
@@ -261,7 +289,7 @@ pub fn classify_tool(tool: &str, device: &str, args: &Value) -> (bool, String) {
             let dangerous = is_system_path(d_path);
             (
                 dangerous,
-                format!("Копирование {s_dev}:{s_path} → {d_dev}:{d_path}"),
+                crate::i18n::trs(format!("Копирование {s_dev}:{s_path} → {d_dev}:{d_path}")),
             )
         }
         "start_process" => {
@@ -270,14 +298,17 @@ pub fn classify_tool(tool: &str, device: &str, args: &Value) -> (bool, String) {
                 || p.to_ascii_lowercase().contains("msiexec")
                 || p.to_ascii_lowercase().contains("regedit")
                 || p.to_ascii_lowercase().contains("sc.exe");
-            (dangerous, format!("[{device}] Запуск процесса {p}"))
+            (
+                dangerous,
+                crate::i18n::trs(format!("[{device}] Запуск процесса {p}")),
+            )
         }
         "stop_process" => {
             let pid = args.get("pid").and_then(|v| v.as_u64()).unwrap_or(0);
             let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("");
             (
                 true,
-                format!("[{device}] Остановка процесса PID {pid} {name}")
+                crate::i18n::trs(format!("[{device}] Остановка процесса PID {pid} {name}"))
                     .trim()
                     .to_string(),
             )
@@ -290,7 +321,10 @@ pub fn classify_tool(tool: &str, device: &str, args: &Value) -> (bool, String) {
                 .unwrap_or("GET")
                 .to_ascii_uppercase();
             let dangerous = method != "GET" && method != "HEAD";
-            (dangerous, format!("Веб-запрос {method} {url}"))
+            (
+                dangerous,
+                crate::i18n::trs(format!("Веб-запрос {method} {url}")),
+            )
         }
         "run_command" => {
             let shell = args
@@ -302,7 +336,10 @@ pub fn classify_tool(tool: &str, device: &str, args: &Value) -> (bool, String) {
             let preview: String = cmd.chars().take(120).collect();
             (dangerous, format!("[{device}] {shell}: {preview}"))
         }
-        other => (true, format!("[{device}] Инструмент {other}")),
+        other => (
+            true,
+            crate::i18n::trs(format!("[{device}] Инструмент {other}")),
+        ),
     }
 }
 
@@ -425,15 +462,15 @@ impl Node {
             next.save(&self.profile)?;
             *s = next;
         }
-        self.audit(&format!(
+        self.audit(&crate::i18n::trs(format!(
             "Доверенная пара для агента с {}: {}",
             code(&key),
             if trusted {
-                "включена"
+                crate::i18n::tr("включена")
             } else {
-                "выключена"
+                crate::i18n::tr("выключена")
             }
-        ))?;
+        )))?;
         Ok(())
     }
 }
@@ -453,14 +490,14 @@ impl Node {
             next.save(&self.profile)?;
             *s = next;
         }
-        self.audit(&format!(
+        self.audit(&crate::i18n::trs(format!(
             "Доступ приложений нейросетей (MCP): {}",
             if enabled {
-                "включён"
+                crate::i18n::tr("включён")
             } else {
-                "выключен"
+                crate::i18n::tr("выключен")
             }
-        ))?;
+        )))?;
         Ok(())
     }
 }

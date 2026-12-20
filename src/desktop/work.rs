@@ -18,36 +18,39 @@ impl Change {
     pub fn description(&self) -> String {
         let labels = |items: &[Item]| items.iter().map(Item::label).collect::<Vec<_>>().join("\n");
         match self {
-            Self::Rename(i, s) => format!("Переименовать {} → {s}", i.label()),
-            Self::Create(i, None) => format!("Создать папку {}", i.label()),
-            Self::Create(i, Some(s)) => format!("Ярлык {} → {s}", i.label()),
-            Self::Restore(items) => format!(
+            Self::Rename(i, s) => crate::i18n::trs(format!("Переименовать {} → {s}", i.label())),
+            Self::Create(i, None) => crate::i18n::trs(format!("Создать папку {}", i.label())),
+            Self::Create(i, Some(s)) => crate::i18n::trs(format!("Ярлык {} → {s}", i.label())),
+            Self::Restore(items) => crate::i18n::trs(format!(
                 "Восстановить на прежнее место без замены?\n{}",
                 labels(items)
-            ),
-            Self::Recycle(items) => {
-                format!("Переместить в корзину на исходном ПК?\n{}", labels(items))
-            }
-            Self::Open(i) => format!("Открыть в Windows?\n{}", i.label()),
-            Self::Export(items) => format!(
+            )),
+            Self::Recycle(items) => crate::i18n::trs(format!(
+                "Переместить в корзину на исходном ПК?\n{}",
+                labels(items)
+            )),
+            Self::Open(i) => crate::i18n::trs(format!("Открыть в Windows?\n{}", i.label())),
+            Self::Export(items) => crate::i18n::trs(format!(
                 "Подготовить локальные копии для Проводника Windows?\n{}",
                 labels(items)
-            ),
-            Self::Copy(items, dest, cut, open) => format!(
+            )),
+            Self::Copy(items, dest, cut, open) => crate::i18n::trs(format!(
                 "Скопировать без замены в {}{}{}?\n{}",
                 dest.label(),
                 if *cut {
-                    " и после успешного копирования переместить оригиналы в корзину"
+                    crate::i18n::tr(
+                        " и после успешного копирования переместить оригиналы в корзину",
+                    )
                 } else {
                     ""
                 },
                 if *open {
-                    " и открыть копию"
+                    crate::i18n::tr(" и открыть копию")
                 } else {
                     ""
                 },
                 labels(items)
-            ),
+            )),
         }
     }
 }
@@ -62,7 +65,9 @@ impl Item {
     pub fn label(&self) -> String {
         format!(
             "{} · {}",
-            self.host.map_or("Этот ПК".into(), |p| p.addr.to_string()),
+            self.host.map_or(crate::i18n::tr("Этот ПК").into(), |p| p
+                .addr
+                .to_string()),
             self.path
         )
     }
@@ -97,13 +102,14 @@ impl Pane {
             Self::Files(f) => format!(
                 "{} · {}",
                 if f.root.path.is_empty() {
-                    "Диски"
+                    crate::i18n::tr("Диски")
                 } else {
                     f.root.name()
                 },
-                f.root
-                    .host
-                    .map_or("Этот ПК".into(), |p| p.addr.ip().to_string())
+                f.root.host.map_or(crate::i18n::tr("Этот ПК").into(), |p| p
+                    .addr
+                    .ip()
+                    .to_string())
             ),
             Self::Stream(p, t, _) => format!("{t} · {}", p.addr.ip()),
         }
@@ -214,10 +220,10 @@ fn copy(n: &Node, items: &[Item], folder: &Item, p: &Progress) -> Result<Vec<Ite
             progress,
         )
         .with_context(|| {
-            format!(
+            crate::i18n::trs(format!(
                 "Не удалось скопировать {}. Уже готово объектов — {k}. Оригиналы сохранены",
                 i.name()
-            )
+            ))
         })?;
         dst.push(to)
     }
@@ -233,7 +239,7 @@ fn command(n: &Node, host: Target, r: Request) -> Result<()> {
 fn trash(n: &Node, items: &[Item]) -> Result<()> {
     for i in items {
         command(n, i.host, Request::Recycle(i.path.clone()))
-            .with_context(|| format!("Не перемещено в корзину · {}", i.label()))?
+            .with_context(|| crate::i18n::trs(format!("Не перемещено в корзину · {}", i.label())))?
     }
     Ok(())
 }
@@ -273,7 +279,9 @@ pub(super) fn apply(n: &Node, action: Change, p: &Progress) -> Result<Data> {
         Change::Copy(items, dest, cut, open) => {
             let copies = copy(n, &items, &dest, p)?;
             if cut {
-                trash(n, &items).context("Копии созданы. Не все оригиналы перемещены в корзину")?
+                trash(n, &items).context(crate::i18n::tr(
+                    "Копии созданы. Не все оригиналы перемещены в корзину",
+                ))?
             }
             let undo = if cut {
                 Undo::Files(Change::Restore(items))
@@ -383,8 +391,9 @@ impl Workspace {
                 bail!("Нет свойств")
             };
             if open {
-                let (path, dir) =
-                    target.context("Нужен доступный локальный ярлык без аргументов")?;
+                let (path, dir) = target.context(crate::i18n::tr(
+                    "Нужен доступный локальный ярлык без аргументов",
+                ))?;
                 return Ok(Data::Link(
                     id,
                     Item {
@@ -395,17 +404,23 @@ impl Workspace {
                     wanted,
                 ));
             }
-            Ok(Data::Message(format!(
+            Ok(Data::Message(crate::i18n::trs(format!(
                 "{}\n{}\nИзменён (Unix) · {time}\nТолько чтение · {}{}",
                 i.label(),
                 if i.dir {
-                    "Папка".into()
+                    crate::i18n::tr("Папка").into()
                 } else {
-                    format!("Размер · {size} байт")
+                    crate::i18n::trs(format!("Размер · {size} байт"))
                 },
-                if ro { "да" } else { "нет" },
-                target.map_or(String::new(), |(s, _)| format!("\nЦель · {s}"))
-            )))
+                if ro {
+                    crate::i18n::tr("да")
+                } else {
+                    crate::i18n::tr("нет")
+                },
+                target.map_or(String::new(), |(s, _)| crate::i18n::trs(format!(
+                    "\nЦель · {s}"
+                )))
+            ))))
         })
     }
     pub fn wallpaper(&mut self, n: &Arc<Node>, path: String) {
@@ -471,7 +486,7 @@ impl Workspace {
     pub fn save(&mut self) {
         if self.dirty {
             if let Err(e) = self.layout.save(&self.profile) {
-                self.message = format!("Раскладка не сохранена · {e}")
+                self.message = crate::i18n::trs(format!("Раскладка не сохранена · {e}"))
             }
             self.dirty = false
         }
@@ -524,7 +539,7 @@ impl Workspace {
                         self.wallpaper(n, self.layout.wallpaper.clone())
                     }
                 }
-                Err(e) => self.message = format!("Ошибка раскладки · {e}"),
+                Err(e) => self.message = crate::i18n::trs(format!("Ошибка раскладки · {e}")),
             }
         }
         let online: Vec<_> = env.hosts.iter().map(|h| h.id).collect();
@@ -564,8 +579,14 @@ impl Workspace {
                     let Reply::Entries(roots) = query(n, host, Request::DesktopRoots)? else {
                         bail!("Нет рабочего стола")
                     };
-                    let user =
-                        Item::folder(host, roots.first().context("Нет личного стола")?.0.clone());
+                    let user = Item::folder(
+                        host,
+                        roots
+                            .first()
+                            .context(crate::i18n::tr("Нет личного стола"))?
+                            .0
+                            .clone(),
+                    );
                     let mut all = vec![];
                     for (path, _) in roots.into_iter().take(2) {
                         all.extend(
@@ -593,7 +614,7 @@ impl Workspace {
             }
         }
         if let Some(p) = self.enumerate.take() {
-            self.message = "Ожидание списка окон…".into();
+            self.message = crate::i18n::tr("Ожидание списка окон…").into();
             self.spawn(n, false, None, move |n| {
                 let Reply::Windows(rows) = query(n, Some(p), Request::Windows)? else {
                     bail!("Нет окон")
@@ -604,7 +625,7 @@ impl Workspace {
         if !self.busy()
             && let Some(action) = self.request.take()
         {
-            self.message = "Выполняется операция…".into();
+            self.message = crate::i18n::tr("Выполняется операция…").into();
             *self.progress.lock().unwrap() = Default::default();
             let p = self.progress.clone();
             self.spawn(n, true, None, move |n| apply(n, action, &p));
@@ -662,7 +683,7 @@ impl Workspace {
                     }
                 }
                 Ok(Data::Changed(undo, next)) => {
-                    self.message = "Готово".into();
+                    self.message = crate::i18n::tr("Готово").into();
                     self.refresh = true;
                     if let Some(undo) = undo {
                         if let Undo::Files(Change::Rename(new, old)) = &undo {
@@ -687,7 +708,7 @@ impl Workspace {
                 }
                 Ok(Data::Export(e)) => {
                     self.export = Some(e);
-                    self.message = "Перетащите «В Windows» в Проводник".into()
+                    self.message = crate::i18n::tr("Перетащите «В Windows» в Проводник").into()
                 }
                 Ok(Data::Message(s)) => self.dialog = Some(Dialog::Message(s)),
                 Ok(Data::Link(id, i, wanted)) => self.open(env, id, i, wanted),
@@ -719,7 +740,7 @@ impl Env<'_> {
         self.hosts
             .iter()
             .find(|h| h.id == id)
-            .map_or("Нет связи", |h| h.label.as_str())
+            .map_or(crate::i18n::tr("Нет связи"), |h| h.label.as_str())
     }
 }
 impl Drop for Pane {

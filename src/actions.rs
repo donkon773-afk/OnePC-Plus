@@ -303,7 +303,8 @@ pub fn save(
 ) -> Result<()> {
     let p = checked(path)?;
     ensure!(!p.try_exists()?, "Файл уже существует");
-    let mut tmp = tempfile::NamedTempFile::new_in(p.parent().context("Нет папки")?)?;
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(p.parent().context(crate::i18n::tr("Нет папки"))?)?;
     let mut done = 0;
     receive(
         c,
@@ -356,13 +357,13 @@ pub fn execute(c: &mut Channel, r: Request, check: impl Fn() -> Result<()>) -> R
             let size = f.metadata()?.len();
             c.put(&Reply::Size(size))?;
             send_file(c, &mut f, size, check, |_, _| {})?;
-            Ok(Reply::Ok(format!("{size} байт")))
+            Ok(Reply::Ok(crate::i18n::trs(format!("{size} байт"))))
         }
         Request::Write(path, size) => {
             ensure!(!checked(&path)?.try_exists()?, "Файл уже существует");
             c.put(&Reply::Ready)?;
             save(c, &path, size, check, |_, _| {})?;
-            Ok(Reply::Ok(format!("{size} байт")))
+            Ok(Reply::Ok(crate::i18n::trs(format!("{size} байт"))))
         }
         Request::Compute(job, size) => {
             c.put(&Reply::Ready)?;
@@ -384,7 +385,7 @@ pub fn standalone(r: Request, check: impl Fn() -> Result<()>) -> Result<Reply> {
         Request::Console(path, args) => crate::programs::console(path, args, check),
         Request::MakeDir(path) => {
             fs::create_dir(checked(&path)?)?;
-            Ok(Reply::Ok("Папка создана".into()))
+            Ok(Reply::Ok(crate::i18n::tr("Папка создана").into()))
         }
         Request::Delete(path) => {
             let p = checked(&path)?;
@@ -394,7 +395,7 @@ pub fn standalone(r: Request, check: impl Fn() -> Result<()>) -> Result<Reply> {
             } else {
                 fs::remove_file(p)?
             }
-            Ok(Reply::Ok("Удалено".into()))
+            Ok(Reply::Ok(crate::i18n::tr("Удалено").into()))
         }
         Request::Processes => Ok(Reply::Processes(metrics::processes()?)),
         Request::Run(path, args) => {
@@ -433,7 +434,7 @@ pub fn standalone(r: Request, check: impl Fn() -> Result<()>) -> Result<Reply> {
             let mut s = sysinfo::System::new()?;
             let id = sysinfo::Pid::from_u32(pid);
             s.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[id]), true);
-            let p = s.process(id).context("Процесс завершён")?;
+            let p = s.process(id).context(crate::i18n::tr("Процесс завершён"))?;
             ensure!(
                 p.start_time() == start && p.name().to_string_lossy() == name,
                 "PID изменился"
@@ -442,7 +443,7 @@ pub fn standalone(r: Request, check: impl Fn() -> Result<()>) -> Result<Reply> {
                 unsafe { TerminateProcess(handle, 1) } != 0,
                 "Не удалось завершить процесс"
             );
-            Ok(Reply::Ok(format!("Завершён PID {pid}")))
+            Ok(Reply::Ok(crate::i18n::trs(format!("Завершён PID {pid}"))))
         }
         other => crate::desktop::shell::execute(other, check),
     }

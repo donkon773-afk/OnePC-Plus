@@ -433,7 +433,9 @@ impl Integration {
         let targets = discovery_target_paths(profile_dir, &profile_name)?;
         let mut written = Vec::new();
         for target in targets {
-            let parent = target.parent().context("Нет родительского каталога API")?;
+            let parent = target
+                .parent()
+                .context(crate::i18n::tr("Нет родительского каталога API"))?;
             fs::create_dir_all(parent)?;
             let _ = private_acl(parent);
             ensure!(
@@ -745,20 +747,22 @@ impl Node {
         }
         let self_key = self.id.key();
         let self_id = code(&self_key);
-        self.audit(&format!(
+        self.audit(&crate::i18n::trs(format!(
             "Переключатель BlackFox Link (этот ПК): {}",
             if allow {
-                "включён"
+                crate::i18n::tr("включён")
             } else {
-                "выключен"
+                crate::i18n::tr("выключен")
             }
-        ))?;
+        )))?;
         if !allow {
             self.integration
                 .cancel_jobs_for_device(self_key, "disabled_by_user_local");
             self.integration.set_workload(self_key, None);
             if self.integration.stop_managed_agent() {
-                let _ = self.audit("Остановлен агент BlackFox Link после отзыва разрешения");
+                let _ = self.audit(crate::i18n::tr(
+                    "Остановлен агент BlackFox Link после отзыва разрешения",
+                ));
             }
         }
         self.integration.emit(
@@ -791,14 +795,14 @@ impl Node {
             *s = next;
         }
         let dev_id = code(&key);
-        self.audit(&format!(
+        self.audit(&crate::i18n::trs(format!(
             "Переключатель BlackFox Link для {dev_id}: {}",
             if allow {
-                "включён"
+                crate::i18n::tr("включён")
             } else {
-                "выключен"
+                crate::i18n::tr("выключен")
             }
-        ))?;
+        )))?;
         if !allow {
             self.integration
                 .cancel_jobs_for_device(key, "disabled_by_user_local");
@@ -885,7 +889,9 @@ impl Node {
                     .iter()
                     .find(|f| f.role == "companion_exe")
                     .map(|f| f.path.clone())
-                    .context("LINK_NOT_INSTALLED: bfmoe.exe не найден в пакете Link")?;
+                    .context(crate::i18n::tr(
+                        "LINK_NOT_INSTALLED: bfmoe.exe не найден в пакете Link",
+                    ))?;
                 (comp, vec!["worker".into()], 7070u16)
             }
         };
@@ -981,14 +987,16 @@ impl Node {
             return Ok((true, p, version));
         }
 
-        let child = Command::new(&exe)
-            .args(&args)
-            .spawn()
-            .with_context(|| format!("Не удалось запустить агент Link ({})", exe.display()))?;
+        let child = Command::new(&exe).args(&args).spawn().with_context(|| {
+            crate::i18n::trs(format!(
+                "Не удалось запустить агент Link ({})",
+                exe.display()
+            ))
+        })?;
         let pid = child.id();
-        self.audit(&format!(
+        self.audit(&crate::i18n::trs(format!(
             "Запущен агент BlackFox Link ({mode:?}, PID {pid}, порт {port})"
-        ))?;
+        )))?;
         *self.integration.managed_agent.lock().unwrap() = Some(ManagedAgent {
             child,
             pid,
@@ -1117,9 +1125,9 @@ impl Node {
             if !fetched {
                 if let Some(e) = last_err {
                     let msg = e.to_string();
-                    if msg.contains("подпис")
+                    if crate::i18n::contains_any(&msg, "подпис")
                         || msg.contains("manifest_expired")
-                        || msg.contains("откат")
+                        || crate::i18n::contains_any(&msg, "откат")
                         || msg.contains("SHA-256")
                     {
                         bail!("UPDATE_VERIFICATION_FAILED: {msg}");
@@ -1151,9 +1159,9 @@ impl Node {
                     local_state.agent_port.unwrap_or(50060),
                 ));
             }
-            let root = cache
-                .root()
-                .context("UPDATE_VERIFICATION_FAILED: нет root.v2.json")?;
+            let root = cache.root().context(crate::i18n::tr(
+                "UPDATE_VERIFICATION_FAILED: нет root.v2.json",
+            ))?;
             verify_manifest(
                 root,
                 cache.product_state(PRODUCT_LINK),
@@ -1192,10 +1200,10 @@ impl Node {
             manifest.signed.release_seq,
             now,
         )?;
-        self.audit(&format!(
+        self.audit(&crate::i18n::trs(format!(
             "Установлен/обновлён blackfox-link {} ({})",
             manifest.signed.version, manifest.signed.channel
-        ))?;
+        )))?;
 
         let mut agent_running = false;
         let mut agent_port = 50060u16;

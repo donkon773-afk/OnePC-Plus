@@ -175,14 +175,14 @@ impl Drop for Session {
 
 fn build_system_prompt(node: &Node) -> String {
     let env = describe_environment(node);
-    format!(
+    crate::i18n::trs(format!(
         "Ты — системный агент OnePC Plus, работающий в единой среде подключённых компьютеров владельца.\n\
 Отвечай на русском языке, кратко и по делу.\n\
 У тебя есть инструменты с параметром `device` (\"local\" — этот ПК, либо имя/адрес/код удалённого устройства).\n\
 Перед правкой файлов автоматически создаётся резервная копия.\n\
 Строгие правила безопасности: никогда не отключай антивирус/Защитник Windows, брандмауэр, UAC и не пытайся обходить UAC.\n\n\
 {env}"
-    )
+    ))
 }
 
 fn run_loop(inner: &Arc<SessionInner>, cancel: Arc<CancelToken>) {
@@ -230,22 +230,24 @@ fn run_loop_inner(
         Err(e) => return AgentEvent::Error(format!("{e:#}")),
     };
     let secret = profile.api_key.clone();
-    let _banner_guard = inner
-        .node
-        .agent
-        .begin_local_run(&format!("Агент · {}", profile.name), Arc::clone(cancel));
-    let _ = inner.node.audit(&format!(
+    let _banner_guard = inner.node.agent.begin_local_run(
+        &crate::i18n::trs(format!("Агент · {}", profile.name)),
+        Arc::clone(cancel),
+    );
+    let _ = inner.node.audit(&crate::i18n::trs(format!(
         "Агент старт · профиль {} ({})",
         profile.name,
         profile.kind.label()
-    ));
+    )));
 
     let specs = tool_specs();
     let system_prompt = build_system_prompt(&inner.node);
 
     for _step in 0..MAX_AGENT_STEPS {
         if cancel.is_stopped() || inner.node.stopped() {
-            let _ = inner.node.audit("Агент остановлен пользователем");
+            let _ = inner
+                .node
+                .audit(crate::i18n::tr("Агент остановлен пользователем"));
             return AgentEvent::Stopped;
         }
 
@@ -265,17 +267,23 @@ fn run_loop_inner(
             Ok(t) => t,
             Err(e) => {
                 if cancel.is_stopped() {
-                    let _ = inner.node.audit("Агент остановлен во время ответа модели");
+                    let _ = inner
+                        .node
+                        .audit(crate::i18n::tr("Агент остановлен во время ответа модели"));
                     return AgentEvent::Stopped;
                 }
                 let clean = redact_secrets(&format!("{e:#}"), &[&secret]);
-                let _ = inner.node.audit(&format!("Агент ошибка модели: {clean}"));
+                let _ = inner
+                    .node
+                    .audit(&crate::i18n::trs(format!("Агент ошибка модели: {clean}")));
                 return AgentEvent::Error(clean);
             }
         };
 
         if cancel.is_stopped() {
-            let _ = inner.node.audit("Агент остановлен пользователем");
+            let _ = inner
+                .node
+                .audit(crate::i18n::tr("Агент остановлен пользователем"));
             return AgentEvent::Stopped;
         }
 
@@ -285,7 +293,7 @@ fn run_loop_inner(
         });
 
         if turn.tool_calls.is_empty() {
-            let _ = inner.node.audit("Агент завершил шаг");
+            let _ = inner.node.audit(crate::i18n::tr("Агент завершил шаг"));
             return AgentEvent::Done;
         }
 
@@ -303,9 +311,9 @@ fn run_loop_inner(
 
         for tc in turn.tool_calls {
             if cancel.is_stopped() || inner.node.stopped() {
-                let _ = inner
-                    .node
-                    .audit("Агент остановлен перед вызовом инструмента");
+                let _ = inner.node.audit(crate::i18n::tr(
+                    "Агент остановлен перед вызовом инструмента",
+                ));
                 return AgentEvent::Stopped;
             }
 
@@ -327,9 +335,10 @@ fn run_loop_inner(
 
             if let Err(reason) = check_hard_forbidden(&tc.name, &tc.args) {
                 let msg = redact_secrets(&format!("{reason:#}"), &[&secret]);
-                let _ = inner
-                    .node
-                    .audit(&format!("Агент ЗАПРЕТ [{device}] {}: {msg}", tc.name));
+                let _ = inner.node.audit(&crate::i18n::trs(format!(
+                    "Агент ЗАПРЕТ [{device}] {}: {msg}",
+                    tc.name
+                )));
                 let _ = inner.tx.send(AgentEvent::ToolResult {
                     id,
                     ok: false,
@@ -371,8 +380,8 @@ fn run_loop_inner(
                 };
 
                 if !decision {
-                    let msg = format!("Отклонено пользователем: {summary}");
-                    let _ = inner.node.audit(&format!("Агент {msg}"));
+                    let msg = crate::i18n::trs(format!("Отклонено пользователем: {summary}"));
+                    let _ = inner.node.audit(&crate::i18n::trs(format!("Агент {msg}")));
                     let _ = inner.tx.send(AgentEvent::ToolResult {
                         id,
                         ok: false,
@@ -407,9 +416,10 @@ fn run_loop_inner(
             });
 
             if exec.stopped || cancel.is_stopped() {
-                let _ = inner
-                    .node
-                    .audit(&format!("Агент остановлен посреди инструмента {}", tc.name));
+                let _ = inner.node.audit(&crate::i18n::trs(format!(
+                    "Агент остановлен посреди инструмента {}",
+                    tc.name
+                )));
                 return AgentEvent::Stopped;
             }
 
@@ -422,5 +432,5 @@ fn run_loop_inner(
         }
     }
 
-    AgentEvent::Error("Достигнут лимит шагов агента (24)".into())
+    AgentEvent::Error(crate::i18n::tr("Достигнут лимит шагов агента (24)").into())
 }

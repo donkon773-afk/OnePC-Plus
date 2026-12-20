@@ -218,9 +218,9 @@ impl Banner {
                 return;
             }
             let title: Vec<u16> = if mode {
-                "Единый компьютер включён · Выключить режим (Ctrl+Alt+F9)\0"
+                crate::i18n::tr("Единый компьютер включён · Выключить режим (Ctrl+Alt+F9)\0")
             } else {
-                "OnePC Plus · Идёт управление · Отключить (Ctrl+Alt+F10)\0"
+                crate::i18n::tr("OnePC Plus · Идёт управление · Отключить (Ctrl+Alt+F10)\0")
             }
             .encode_utf16()
             .collect();
@@ -277,7 +277,9 @@ impl Banner {
             UnregisterHotKey(null_mut(), 1);
         });
         rx.recv_timeout(Duration::from_secs(2))
-            .context("Недоступна плашка, значок или сочетание Ctrl+Alt+F9/F10")?;
+            .context(crate::i18n::tr(
+                "Недоступна плашка, значок или сочетание Ctrl+Alt+F9/F10",
+            ))?;
         Ok(Self(active))
     }
 }
@@ -474,7 +476,7 @@ pub fn serve(
 fn wire_input() -> Result<()> {
     let events = vec![
         Input::MouseAbs { x: 0, y: 65535 },
-        Input::Text("Привіт".into()),
+        Input::Text(crate::i18n::tr("Привіт").into()),
         Input::Button {
             btn: Button::L,
             down: true,
@@ -568,7 +570,7 @@ fn native_loopback() -> Result<()> {
         GetWindowThreadProcessId(hwnd, &mut pid);
     }
     assert_eq!(pid, child.id());
-    let w = identify(hwnd).context("Окно EDIT недоступно")?;
+    let w = identify(hwnd).context(crate::i18n::tr("Окно EDIT недоступно"))?;
     let temp = tempfile::tempdir_in(std::env::current_dir()?.join("target"))?;
     let a = Node::start("127.0.0.1:0".parse()?, &temp.path().join("viewer"))?;
     let b = Node::start("127.0.0.1:0".parse()?, &temp.path().join("host"))?;
@@ -641,7 +643,7 @@ fn native_loopback() -> Result<()> {
                     btn: Button::L,
                     down: false,
                 },
-                Input::Text("Привет".into()),
+                Input::Text(crate::i18n::tr("Привет").into()),
             ]);
         }
         c.put(&(micros(), events))?;

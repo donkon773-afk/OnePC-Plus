@@ -40,48 +40,51 @@ pub fn summary(ui: &mut Ui, nodes: impl Iterator<Item = Stats>) {
         disk += s.disks.iter().map(|v| v.2).sum::<u64>();
         traffic += s.net.iter().map(|n| n.1 + n.2).sum::<f32>();
     }
-    ui.heading(format!(
+    ui.heading(crate::i18n::trs(format!(
         "Узлы  {count}     CPU  {cores} потоков     GPU  {gpu}"
-    ));
-    ui.label(format!(
+    )));
+    ui.label(crate::i18n::trs(format!(
         "ОЗУ  {:.1} / {:.1} ГиБ     Тома  {:.1} ГиБ     Сеть  {:.2} МиБ/с",
         gb(used),
         gb(ram),
         gb(disk),
         traffic / 1048576.
-    ));
+    )));
 }
 pub fn details(ui: &mut Ui, h: &History) {
     let Some(s) = h.back() else { return };
     ui.label(&s.cpu);
     row(ui, format!("CPU   {:.1}%", s.load), h, 100., |m| m.load);
-    ui.collapsing("Логические процессоры", |ui| {
-        for (i, v) in s.cores.iter().enumerate() {
-            row(ui, format!("CPU {i}   {v:.1}%"), h, 100., |m| {
-                m.cores.get(i).copied().unwrap_or_default()
-            });
-        }
-    });
+    ui.collapsing(
+        crate::i18n::tr("Логические процессоры"),
+        |ui| {
+            for (i, v) in s.cores.iter().enumerate() {
+                row(ui, format!("CPU {i}   {v:.1}%"), h, 100., |m| {
+                    m.cores.get(i).copied().unwrap_or_default()
+                });
+            }
+        },
+    );
     row(
         ui,
-        format!("ОЗУ   {:.2} / {:.2} ГиБ", gb(s.ram.0), gb(s.ram.1)),
+        crate::i18n::trs(format!("ОЗУ   {:.2} / {:.2} ГиБ", gb(s.ram.0), gb(s.ram.1))),
         h,
         s.ram.1 as f32,
         |m| m.ram.0 as f32,
     );
     if s.gpu.is_empty() {
-        ui.label("GPU · данные недоступны");
+        ui.label(crate::i18n::tr("GPU · данные недоступны"));
     }
     for (name, v, used, total) in &s.gpu {
         let mem = |v: Option<u64>| v.map(|b| format!("{:.1}", gb(b))).unwrap_or("—".into());
         row(
             ui,
-            format!(
+            crate::i18n::trs(format!(
                 "{name}   {}   VRAM OnePC Plus {} ГиБ · всего {} ГиБ",
                 v.map(|x| format!("{x:.1}%")).unwrap_or("—".into()),
                 mem(*used),
                 mem(*total)
-            ),
+            )),
             h,
             100.,
             |m| {
@@ -96,7 +99,11 @@ pub fn details(ui: &mut Ui, h: &History) {
     for (name, used, total) in &s.disks {
         row(
             ui,
-            format!("{name}   {:.1} / {:.1} ГиБ занято", gb(*used), gb(*total)),
+            crate::i18n::trs(format!(
+                "{name}   {:.1} / {:.1} ГиБ занято",
+                gb(*used),
+                gb(*total)
+            )),
             h,
             *total as f32,
             |m| {
@@ -116,57 +123,65 @@ pub fn details(ui: &mut Ui, h: &History) {
         };
         row(
             ui,
-            format!("{name}   ↓ {:.1}   ↑ {:.1} КиБ/с", rx / 1024., tx / 1024.),
+            crate::i18n::trs(format!(
+                "{name}   ↓ {:.1}   ↑ {:.1} КиБ/с",
+                rx / 1024.,
+                tx / 1024.
+            )),
             h,
             h.iter().map(read).fold(1., f32::max),
             read,
         );
     }
-    ui.collapsing("Профиль узла", |ui| {
+    ui.collapsing(crate::i18n::tr("Профиль узла"), |ui| {
         let p = &s.profile;
         match &p.battery {
             Some(b) if b.present => {
-                ui.label(format!(
+                ui.label(crate::i18n::trs(format!(
                     "Батарея   {}% · {}",
                     b.percent,
                     if b.ac_online {
-                        "от сети"
+                        crate::i18n::tr("от сети")
                     } else {
-                        "от батареи"
+                        crate::i18n::tr("от батареи")
                     }
-                ));
+                )));
             }
             _ => {
-                ui.label("Батарея   нет");
+                ui.label(crate::i18n::tr("Батарея   нет"));
             }
         }
-        ui.label(format!(
+        ui.label(crate::i18n::trs(format!(
             "Полноэкранная игра   {}",
-            if p.fullscreen_game { "да" } else { "нет" }
-        ));
+            if p.fullscreen_game {
+                crate::i18n::tr("да")
+            } else {
+                crate::i18n::tr("нет")
+            }
+        )));
         ui.label(match p.temperature_c {
-            Some(t) => format!("Нагрев   {t:.0} °C"),
-            None => "Нагрев   нет данных".into(),
+            Some(t) => crate::i18n::trs(format!("Нагрев   {t:.0} °C")),
+            None => crate::i18n::tr("Нагрев   нет данных").into(),
         });
         for v in &p.vram {
-            ui.label(format!(
+            ui.label(crate::i18n::trs(format!(
                 "VRAM {}   занято {:.2} / {:.2} ГиБ",
                 v.adapter,
                 gb(v.used),
                 gb(v.total)
-            ));
+            )));
         }
         if p.speed.measured_at > 0 {
-            ui.label(format!(
+            ui.label(crate::i18n::trs(format!(
                 "Скорость   хеш {:.0} МБ/с · сжатие {:.0} МБ/с",
                 p.speed.hash_mbps, p.speed.compress_mbps
-            ));
+            )));
         }
         match p.score(s.load, gb(s.ram.1.saturating_sub(s.ram.0))) {
-            Some(v) => ui.label(format!("Оценка для задач   {v:.3}")),
-            None => {
-                ui.label("Оценка для задач   недоступен · батарея без сети или полноэкранная игра")
-            }
+            Some(v) => ui.label(crate::i18n::trs(format!("Оценка для задач   {v:.3}"))),
+            None => ui.label(crate::i18n::tr(
+                "Оценка для задач   недоступен · батарея без сети или полноэкранная игра",
+            )),
         }
     });
 }

@@ -103,9 +103,9 @@ pub fn start_server(node: &Arc<Node>) -> Result<u16> {
         .store(port as u64, Ordering::Release);
     node.integration
         .write_discovery(&node.profile, &code(&node.id.key()), port)?;
-    let _ = node.audit(&format!(
+    let _ = node.audit(&crate::i18n::trs(format!(
         "Локальный API интеграции запущен на 127.0.0.1:{port}"
-    ));
+    )));
 
     let weak = Arc::downgrade(node);
     thread::spawn(move || {
@@ -127,7 +127,7 @@ pub fn start_server(node: &Arc<Node>) -> Result<u16> {
                             &mut s,
                             429,
                             "RATE_LIMITED",
-                            "Превышен лимит одновременных HTTP-соединений.",
+                            crate::i18n::tr("Превышен лимит одновременных HTTP-соединений."),
                             true,
                             json!({"retry_after_sec": 1}),
                         );
@@ -242,30 +242,36 @@ fn read_http_request(stream: &mut TcpStream) -> ReadOutcome {
             break;
         }
         if buf.len() >= MAX_HEADER_BYTES {
-            return ReadOutcome::BadRequest("Заголовки превышают 16 КиБ".into());
+            return ReadOutcome::BadRequest(crate::i18n::tr("Заголовки превышают 16 КиБ").into());
         }
         match stream.read(&mut tmp) {
-            Ok(0) => return ReadOutcome::BadRequest("Пустой запрос".into()),
+            Ok(0) => return ReadOutcome::BadRequest(crate::i18n::tr("Пустой запрос").into()),
             Ok(n) => buf.extend_from_slice(&tmp[..n]),
-            Err(e) => return ReadOutcome::BadRequest(format!("Ошибка чтения: {e}")),
+            Err(e) => {
+                return ReadOutcome::BadRequest(crate::i18n::trs(format!("Ошибка чтения: {e}")));
+            }
         }
     }
 
     let head_str = match std::str::from_utf8(&buf[..header_end]) {
         Ok(s) => s,
-        Err(_) => return ReadOutcome::BadRequest("Некорректная кодировка заголовков".into()),
+        Err(_) => {
+            return ReadOutcome::BadRequest(
+                crate::i18n::tr("Некорректная кодировка заголовков").into(),
+            );
+        }
     };
     let mut lines = head_str.split("\r\n");
     let Some(req_line) = lines.next() else {
-        return ReadOutcome::BadRequest("Отсутствует строка запроса".into());
+        return ReadOutcome::BadRequest(crate::i18n::tr("Отсутствует строка запроса").into());
     };
     let mut parts = req_line.split_whitespace();
     let (Some(method), Some(target), Some(proto)) = (parts.next(), parts.next(), parts.next())
     else {
-        return ReadOutcome::BadRequest("Некорректная строка запроса".into());
+        return ReadOutcome::BadRequest(crate::i18n::tr("Некорректная строка запроса").into());
     };
     if !proto.starts_with("HTTP/1.") || parts.next().is_some() {
-        return ReadOutcome::BadRequest("Поддерживается только HTTP/1.1".into());
+        return ReadOutcome::BadRequest(crate::i18n::tr("Поддерживается только HTTP/1.1").into());
     }
 
     let mut headers = HashMap::new();
@@ -274,7 +280,7 @@ fn read_http_request(stream: &mut TcpStream) -> ReadOutcome {
             continue;
         }
         let Some((k, v)) = line.split_once(':') else {
-            return ReadOutcome::BadRequest("Некорректный HTTP-заголовок".into());
+            return ReadOutcome::BadRequest(crate::i18n::tr("Некорректный HTTP-заголовок").into());
         };
         let key = k.trim().to_ascii_lowercase();
         let val = v.trim().to_owned();
@@ -285,7 +291,11 @@ fn read_http_request(stream: &mut TcpStream) -> ReadOutcome {
         None => 0,
         Some(v) => match v.parse::<usize>() {
             Ok(n) => n,
-            Err(_) => return ReadOutcome::BadRequest("Некорректный Content-Length".into()),
+            Err(_) => {
+                return ReadOutcome::BadRequest(
+                    crate::i18n::tr("Некорректный Content-Length").into(),
+                );
+            }
         },
     };
     if content_len > MAX_BODY_BYTES {
@@ -299,9 +309,15 @@ fn read_http_request(stream: &mut TcpStream) -> ReadOutcome {
     while body.len() < content_len {
         let need = (content_len - body.len()).min(tmp.len());
         match stream.read(&mut tmp[..need]) {
-            Ok(0) => return ReadOutcome::BadRequest("Неполное тело запроса".into()),
+            Ok(0) => {
+                return ReadOutcome::BadRequest(crate::i18n::tr("Неполное тело запроса").into());
+            }
             Ok(n) => body.extend_from_slice(&tmp[..n]),
-            Err(e) => return ReadOutcome::BadRequest(format!("Ошибка чтения тела: {e}")),
+            Err(e) => {
+                return ReadOutcome::BadRequest(crate::i18n::trs(format!(
+                    "Ошибка чтения тела: {e}"
+                )));
+            }
         }
     }
     body.truncate(content_len);
@@ -361,7 +377,7 @@ fn handle_connection(node: Arc<Node>, mut stream: TcpStream, peer_addr: SocketAd
             &mut stream,
             503,
             "NODE_SHUTTING_DOWN",
-            "Локальный узел OnePC Plus останавливается или перезапускается.",
+            crate::i18n::tr("Локальный узел OnePC Plus останавливается или перезапускается."),
             true,
             json!({}),
         );
@@ -375,7 +391,7 @@ fn handle_connection(node: Arc<Node>, mut stream: TcpStream, peer_addr: SocketAd
                 &mut stream,
                 413,
                 "PAYLOAD_TOO_LARGE",
-                "Тело запроса превышает 64 КиБ.",
+                crate::i18n::tr("Тело запроса превышает 64 КиБ."),
                 false,
                 json!({"max_bytes": MAX_BODY_BYTES}),
             );
@@ -393,7 +409,7 @@ fn handle_connection(node: Arc<Node>, mut stream: TcpStream, peer_addr: SocketAd
             &mut stream,
             403,
             "BROWSER_ORIGIN_FORBIDDEN",
-            "Доступ из браузера (заголовок Origin) запрещён.",
+            crate::i18n::tr("Доступ из браузера (заголовок Origin) запрещён."),
             false,
             json!({}),
         );
@@ -409,7 +425,7 @@ fn handle_connection(node: Arc<Node>, mut stream: TcpStream, peer_addr: SocketAd
                 &mut stream,
                 421,
                 "MISDIRECTED_REQUEST",
-                "Заголовок Host должен строго совпадать с 127.0.0.1:<port>.",
+                crate::i18n::tr("Заголовок Host должен строго совпадать с 127.0.0.1:<port>."),
                 false,
                 json!({}),
             );
@@ -424,15 +440,17 @@ fn handle_connection(node: Arc<Node>, mut stream: TcpStream, peer_addr: SocketAd
             "token" | "access_token" | "bearer"
         )
     }) {
-        let _ = node.audit(&format!(
+        let _ = node.audit(&crate::i18n::trs(format!(
             "API отклонено: попытка передать токен в URL ({})",
             req.path
-        ));
+        )));
         let _ = write_error(
             &mut stream,
             400,
             "BAD_REQUEST",
-            "Передача токена в URL запрещена. Используйте заголовок Authorization: Bearer.",
+            crate::i18n::tr(
+                "Передача токена в URL запрещена. Используйте заголовок Authorization: Bearer.",
+            ),
             false,
             json!({}),
         );
@@ -450,7 +468,7 @@ fn handle_connection(node: Arc<Node>, mut stream: TcpStream, peer_addr: SocketAd
             &mut stream,
             401,
             "UNAUTHORIZED",
-            "Отсутствует или неверный заголовок Authorization: Bearer.",
+            crate::i18n::tr("Отсутствует или неверный заголовок Authorization: Bearer."),
             true,
             json!({}),
         );
@@ -559,7 +577,7 @@ fn handle_events(node: Arc<Node>, req: HttpRequest, mut stream: TcpStream) {
             &mut stream,
             429,
             "RATE_LIMITED",
-            "Исчерпан лимит одновременных SSE-подключений (8).",
+            crate::i18n::tr("Исчерпан лимит одновременных SSE-подключений (8)."),
             true,
             json!({"retry_after_sec": 5}),
         );
@@ -699,7 +717,7 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
                     stream,
                     405,
                     "METHOD_NOT_ALLOWED",
-                    "Недопустимый HTTP-метод.",
+                    crate::i18n::tr("Недопустимый HTTP-метод."),
                     false,
                     json!({}),
                 );
@@ -715,7 +733,9 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
                     stream,
                     403,
                     "LINK_PERMISSION_UI_ONLY",
-                    "Изменение разрешения BlackFox Link возможно только человеком в интерфейсе OnePC Plus.",
+                    crate::i18n::tr(
+                        "Изменение разрешения BlackFox Link возможно только человеком в интерфейсе OnePC Plus.",
+                    ),
                     false,
                     json!({"device_id": dev_id}),
                 );
@@ -725,7 +745,7 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
                     stream,
                     405,
                     "METHOD_NOT_ALLOWED",
-                    "Недопустимый HTTP-метод.",
+                    crate::i18n::tr("Недопустимый HTTP-метод."),
                     false,
                     json!({}),
                 );
@@ -737,7 +757,9 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
                     stream,
                     403,
                     "LINK_PERMISSION_UI_ONLY",
-                    "Изменение разрешения BlackFox Link возможно только человеком в интерфейсе OnePC Plus.",
+                    crate::i18n::tr(
+                        "Изменение разрешения BlackFox Link возможно только человеком в интерфейсе OnePC Plus.",
+                    ),
                     false,
                     json!({"device_id": dev_id}),
                 );
@@ -746,7 +768,7 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
                     stream,
                     405,
                     "METHOD_NOT_ALLOWED",
-                    "Недопустимый HTTP-метод.",
+                    crate::i18n::tr("Недопустимый HTTP-метод."),
                     false,
                     json!({}),
                 );
@@ -760,7 +782,7 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
                     stream,
                     405,
                     "METHOD_NOT_ALLOWED",
-                    "Требуется метод POST.",
+                    crate::i18n::tr("Требуется метод POST."),
                     false,
                     json!({}),
                 );
@@ -774,7 +796,7 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
                     stream,
                     405,
                     "METHOD_NOT_ALLOWED",
-                    "Требуется метод POST.",
+                    crate::i18n::tr("Требуется метод POST."),
                     false,
                     json!({}),
                 );
@@ -788,7 +810,7 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
                     stream,
                     405,
                     "METHOD_NOT_ALLOWED",
-                    "Требуется метод POST.",
+                    crate::i18n::tr("Требуется метод POST."),
                     false,
                     json!({}),
                 );
@@ -802,7 +824,7 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
                     stream,
                     405,
                     "METHOD_NOT_ALLOWED",
-                    "Требуется метод GET.",
+                    crate::i18n::tr("Требуется метод GET."),
                     false,
                     json!({}),
                 );
@@ -816,7 +838,7 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
                     stream,
                     405,
                     "METHOD_NOT_ALLOWED",
-                    "Требуется метод POST.",
+                    crate::i18n::tr("Требуется метод POST."),
                     false,
                     json!({}),
                 );
@@ -827,7 +849,7 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
                 stream,
                 404,
                 "NOT_FOUND",
-                "Маршрут не найден.",
+                crate::i18n::tr("Маршрут не найден."),
                 false,
                 json!({"path": req.path}),
             );
@@ -841,7 +863,7 @@ fn handle_get_device(node: &Node, dev_id: &str, stream: &mut TcpStream) {
             stream,
             404,
             "DEVICE_NOT_FOUND",
-            "Устройство не найдено среди доверенных.",
+            crate::i18n::tr("Устройство не найдено среди доверенных."),
             false,
             json!({"device_id": dev_id}),
         );
@@ -857,7 +879,7 @@ fn handle_get_device(node: &Node, dev_id: &str, stream: &mut TcpStream) {
                     stream,
                     404,
                     "DEVICE_NOT_FOUND",
-                    "Устройство не найдено среди доверенных.",
+                    crate::i18n::tr("Устройство не найдено среди доверенных."),
                     false,
                     json!({"device_id": dev_id}),
                 );
@@ -878,7 +900,7 @@ fn ensure_device_ready_for_link(
             stream,
             404,
             "DEVICE_NOT_FOUND",
-            "Устройство не найдено среди доверенных.",
+            crate::i18n::tr("Устройство не найдено среди доверенных."),
             false,
             json!({"device_id": dev_id}),
         );
@@ -897,7 +919,7 @@ fn ensure_device_ready_for_link(
                     stream,
                     404,
                     "DEVICE_NOT_FOUND",
-                    "Устройство не найдено среди доверенных.",
+                    crate::i18n::tr("Устройство не найдено среди доверенных."),
                     false,
                     json!({"device_id": dev_id}),
                 );
@@ -910,7 +932,7 @@ fn ensure_device_ready_for_link(
             stream,
             409,
             "DEVICE_OFFLINE",
-            "Доверенное устройство сейчас не в сети.",
+            crate::i18n::tr("Доверенное устройство сейчас не в сети."),
             true,
             json!({"device_id": dev_id}),
         );
@@ -922,7 +944,9 @@ fn ensure_device_ready_for_link(
             stream,
             403,
             "LINK_NOT_ALLOWED",
-            "Использование устройства для BlackFox Link выключено пользователем в интерфейсе OnePC Plus.",
+            crate::i18n::tr(
+                "Использование устройства для BlackFox Link выключено пользователем в интерфейсе OnePC Plus.",
+            ),
             false,
             json!({
                 "device_id": dev_id,
@@ -940,7 +964,9 @@ fn ensure_device_ready_for_link(
                 stream,
                 403,
                 "INSUFFICIENT_ACCESS",
-                "Для управления BlackFox Link нужен полный доступ и запуск принимающего OnePC от администратора.",
+                crate::i18n::tr(
+                    "Для управления BlackFox Link нужен полный доступ и запуск принимающего OnePC от администратора.",
+                ),
                 false,
                 json!({
                     "device_id": dev_id,
@@ -978,7 +1004,7 @@ fn handle_start_agent(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: 
                     stream,
                     400,
                     "BAD_REQUEST",
-                    &format!("Некорректный JSON запроса start-agent: {e}"),
+                    &crate::i18n::trs(format!("Некорректный JSON запроса start-agent: {e}")),
                     false,
                     json!({}),
                 );
@@ -991,7 +1017,7 @@ fn handle_start_agent(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: 
             stream,
             400,
             "BAD_REQUEST",
-            "Параметр wait_ready_sec должен быть в диапазоне 5..=30.",
+            crate::i18n::tr("Параметр wait_ready_sec должен быть в диапазоне 5..=30."),
             false,
             json!({}),
         );
@@ -1008,7 +1034,9 @@ fn handle_start_agent(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: 
             stream,
             409,
             "LINK_NOT_INSTALLED",
-            "BlackFox Link не установлен на этом устройстве. Вызовите POST /link/deploy.",
+            crate::i18n::tr(
+                "BlackFox Link не установлен на этом устройстве. Вызовите POST /link/deploy.",
+            ),
             false,
             json!({"device_id": dev_id}),
         );
@@ -1042,7 +1070,7 @@ fn handle_start_agent(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: 
             stream,
             409,
             "JOB_IN_PROGRESS",
-            "Для этого устройства уже выполняется операция BlackFox Link.",
+            crate::i18n::tr("Для этого устройства уже выполняется операция BlackFox Link."),
             true,
             json!({"active_job_id": active_id}),
         );
@@ -1056,7 +1084,7 @@ fn handle_start_agent(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: 
             stream,
             429,
             "RATE_LIMITED",
-            "Слишком частые запросы start-agent для этого устройства.",
+            crate::i18n::tr("Слишком частые запросы start-agent для этого устройства."),
             true,
             json!({"retry_after_sec": retry_after}),
         );
@@ -1073,7 +1101,7 @@ fn handle_start_agent(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: 
         action: None,
         state: "queued".into(),
         progress_percent: 0,
-        message: "Запуск агента BlackFox Link поставлен в очередь".into(),
+        message: crate::i18n::tr("Запуск агента BlackFox Link поставлен в очередь").into(),
         started_at_unix: now,
         updated_at_unix: now,
         result: None,
@@ -1107,7 +1135,7 @@ fn handle_start_agent(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: 
             &job_id,
             "starting",
             25,
-            "Запуск агента BlackFox Link".into(),
+            crate::i18n::tr("Запуск агента BlackFox Link").into(),
             None,
             None,
         );
@@ -1118,7 +1146,7 @@ fn handle_start_agent(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: 
             &job_id,
             "waiting_ready",
             60,
-            "Ожидание готовности агента BlackFox Link".into(),
+            crate::i18n::tr("Ожидание готовности агента BlackFox Link").into(),
             None,
             None,
         );
@@ -1156,7 +1184,7 @@ fn handle_start_agent(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: 
                     &job_id,
                     "succeeded",
                     100,
-                    "Агент BlackFox Link запущен".into(),
+                    crate::i18n::tr("Агент BlackFox Link запущен").into(),
                     Some(json!({
                         "agent_running": true,
                         "agent_port": port,
@@ -1198,7 +1226,8 @@ fn handle_start_agent(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: 
 }
 
 fn map_error_code(msg: &str, default_code: &str) -> &'static str {
-    if msg.contains("USER_REJECTED") || msg.contains("Отклонено владельцем") {
+    if msg.contains("USER_REJECTED") || crate::i18n::contains_any(msg, "Отклонено владельцем")
+    {
         "USER_REJECTED"
     } else if msg.contains("LINK_NOT_ALLOWED") {
         "LINK_NOT_ALLOWED"
@@ -1210,14 +1239,15 @@ fn map_error_code(msg: &str, default_code: &str) -> &'static str {
         "PACKAGE_UNAVAILABLE"
     } else if msg.contains("UPDATE_VERIFICATION_FAILED")
         || msg.contains("manifest_expired")
-        || msg.contains("подпис")
-        || msg.contains("откат")
+        || crate::i18n::contains_any(msg, "подпис")
+        || crate::i18n::contains_any(msg, "откат")
         || msg.contains("SHA-256")
     {
         "UPDATE_VERIFICATION_FAILED"
     } else if msg.contains("AGENT_START_TIMEOUT") {
         "AGENT_START_TIMEOUT"
-    } else if msg.contains("INSUFFICIENT_ACCESS") || msg.contains("администратора") {
+    } else if msg.contains("INSUFFICIENT_ACCESS") || crate::i18n::contains_any(msg, "администратора")
+    {
         "INSUFFICIENT_ACCESS"
     } else {
         match default_code {
@@ -1245,7 +1275,7 @@ fn handle_deploy(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: &mut 
                 stream,
                 400,
                 "BAD_REQUEST",
-                &format!("Некорректный JSON запроса deploy: {e}"),
+                &crate::i18n::trs(format!("Некорректный JSON запроса deploy: {e}")),
                 false,
                 json!({}),
             );
@@ -1259,7 +1289,9 @@ fn handle_deploy(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: &mut 
             stream,
             400,
             "BAD_REQUEST",
-            "Недопустимое значение action (install|update|ensure) или channel (stable|beta).",
+            crate::i18n::tr(
+                "Недопустимое значение action (install|update|ensure) или channel (stable|beta).",
+            ),
             false,
             json!({}),
         );
@@ -1278,7 +1310,7 @@ fn handle_deploy(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: &mut 
             stream,
             409,
             "ALREADY_INSTALLED",
-            "BlackFox Link уже установлен на этом устройстве.",
+            crate::i18n::tr("BlackFox Link уже установлен на этом устройстве."),
             false,
             json!({"installed_version": installed_ver}),
         );
@@ -1289,7 +1321,7 @@ fn handle_deploy(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: &mut 
             stream,
             409,
             "LINK_NOT_INSTALLED",
-            "BlackFox Link не установлен на этом устройстве.",
+            crate::i18n::tr("BlackFox Link не установлен на этом устройстве."),
             false,
             json!({"device_id": dev_id}),
         );
@@ -1324,7 +1356,9 @@ fn handle_deploy(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: &mut 
             stream,
             409,
             "PACKAGE_UNAVAILABLE",
-            "Подписанный пакет blackfox-link не найден в локальном кэше или у доверенных узлов.",
+            crate::i18n::tr(
+                "Подписанный пакет blackfox-link не найден в локальном кэше или у доверенных узлов.",
+            ),
             true,
             json!({"channel": body.channel}),
         );
@@ -1336,7 +1370,7 @@ fn handle_deploy(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: &mut 
             stream,
             409,
             "JOB_IN_PROGRESS",
-            "Для этого устройства уже выполняется операция BlackFox Link.",
+            crate::i18n::tr("Для этого устройства уже выполняется операция BlackFox Link."),
             true,
             json!({"active_job_id": active_id}),
         );
@@ -1350,7 +1384,7 @@ fn handle_deploy(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: &mut 
             stream,
             429,
             "RATE_LIMITED",
-            "Слишком частые запросы deploy для этого устройства.",
+            crate::i18n::tr("Слишком частые запросы deploy для этого устройства."),
             true,
             json!({"retry_after_sec": retry_after}),
         );
@@ -1373,9 +1407,9 @@ fn handle_deploy(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: &mut 
         state: initial_state.into(),
         progress_percent: 0,
         message: if !installed {
-            "Ожидание подтверждения установки BlackFox Link пользователем".into()
+            crate::i18n::tr("Ожидание подтверждения установки BlackFox Link пользователем").into()
         } else {
-            "Подготовка обновления BlackFox Link".into()
+            crate::i18n::tr("Подготовка обновления BlackFox Link").into()
         },
         started_at_unix: now,
         updated_at_unix: now,
@@ -1424,9 +1458,9 @@ fn handle_deploy(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: &mut 
             },
             20,
             if !installed {
-                "Запрос подтверждения установки на целевом устройстве".into()
+                crate::i18n::tr("Запрос подтверждения установки на целевом устройстве").into()
             } else {
-                "Передача подписанного пакета blackfox-link".into()
+                crate::i18n::tr("Передача подписанного пакета blackfox-link").into()
             },
             None,
             None,
@@ -1465,7 +1499,7 @@ fn handle_deploy(node: Arc<Node>, dev_id: &str, req: &HttpRequest, stream: &mut 
                     &job_id,
                     "succeeded",
                     100,
-                    format!("BlackFox Link {ver} установлен"),
+                    crate::i18n::trs(format!("BlackFox Link {ver} установлен")),
                     Some(json!({
                         "installed_version": ver,
                         "agent_running": running,
@@ -1520,7 +1554,7 @@ fn handle_activity(
                 stream,
                 400,
                 "BAD_REQUEST",
-                &format!("Некорректный JSON activity: {e}"),
+                &crate::i18n::trs(format!("Некорректный JSON activity: {e}")),
                 false,
                 json!({}),
             );
@@ -1542,7 +1576,7 @@ fn handle_activity(
                 stream,
                 400,
                 "BAD_REQUEST",
-                "Некорректное поле engine (до 64 символов, без управляющих).",
+                crate::i18n::tr("Некорректное поле engine (до 64 символов, без управляющих)."),
                 false,
                 json!({}),
             );
@@ -1553,7 +1587,7 @@ fn handle_activity(
                 stream,
                 400,
                 "BAD_REQUEST",
-                "Некорректное поле model_label (до 64 символов, без управляющих).",
+                crate::i18n::tr("Некорректное поле model_label (до 64 символов, без управляющих)."),
                 false,
                 json!({}),
             );
@@ -1564,7 +1598,7 @@ fn handle_activity(
                 stream,
                 400,
                 "BAD_REQUEST",
-                "Некорректное поле layers (до 64 символов, без управляющих).",
+                crate::i18n::tr("Некорректное поле layers (до 64 символов, без управляющих)."),
                 false,
                 json!({}),
             );
@@ -1637,7 +1671,7 @@ fn handle_get_job(node: &Node, job_id: &str, stream: &mut TcpStream) {
             stream,
             404,
             "JOB_NOT_FOUND",
-            "Задача не найдена или истёк срок её хранения.",
+            crate::i18n::tr("Задача не найдена или истёк срок её хранения."),
             false,
             json!({"job_id": job_id}),
         );
@@ -1654,7 +1688,7 @@ fn handle_cancel_job(node: &Node, job_id: &str, stream: &mut TcpStream) {
             if j.is_active() {
                 j.cancel.store(true, Ordering::Release);
                 j.state = "cancelled".into();
-                j.message = "Отменено клиентом API".into();
+                j.message = crate::i18n::tr("Отменено клиентом API").into();
                 j.updated_at_unix = unix_now();
             }
             Some(j.clone())
@@ -1667,7 +1701,7 @@ fn handle_cancel_job(node: &Node, job_id: &str, stream: &mut TcpStream) {
             stream,
             404,
             "JOB_NOT_FOUND",
-            "Задача не найдена.",
+            crate::i18n::tr("Задача не найдена."),
             false,
             json!({"job_id": job_id}),
         );

@@ -275,9 +275,9 @@ impl SignedManifest {
             self.platform
         );
         validate_channel(&self.channel)?;
-        number(&self.version).context("Неверный формат версии")?;
+        number(&self.version).context(crate::i18n::tr("Неверный формат версии"))?;
         if let Some(ref min_v) = self.min_upgradable_version {
-            number(min_v).context("Неверный формат min_upgradable_version")?;
+            number(min_v).context(crate::i18n::tr("Неверный формат min_upgradable_version"))?;
         }
         ensure!(self.release_seq >= 1, "release_seq должен быть >= 1");
         ensure!(self.root_version >= 1, "root_version должен быть >= 1");
@@ -373,7 +373,8 @@ impl ManifestV2 {
             bytes.len() <= MAX_METADATA_SIZE,
             "Манифест превышает лимит 64 КиБ"
         );
-        let m: Self = serde_json::from_slice(bytes).context("Ошибка JSON манифеста v2")?;
+        let m: Self =
+            serde_json::from_slice(bytes).context(crate::i18n::tr("Ошибка JSON манифеста v2"))?;
         ensure!(m.schema == MANIFEST_SCHEMA, "Неверная схема манифеста v2");
         Ok(m)
     }
@@ -454,7 +455,7 @@ impl SignedRoot {
             ensure!(k.alg == "ed25519", "Неподдерживаемый алгоритм ключа");
             let pub_bytes = B64
                 .decode(&k.public)
-                .context("Некорректный base64 открытого ключа")?;
+                .context(crate::i18n::tr("Некорректный base64 открытого ключа"))?;
             ensure!(
                 pub_bytes.len() == 32,
                 "Открытый ключ Ed25519 должен быть 32 байта"
@@ -516,7 +517,8 @@ impl RootV2 {
             bytes.len() <= MAX_METADATA_SIZE,
             "root.v2.json превышает лимит 64 КиБ"
         );
-        let r: Self = serde_json::from_slice(bytes).context("Ошибка JSON root.v2.json")?;
+        let r: Self =
+            serde_json::from_slice(bytes).context(crate::i18n::tr("Ошибка JSON root.v2.json"))?;
         ensure!(r.schema == ROOT_SCHEMA, "Неверная схема root.v2.json");
         r.signed.validate_structure()?;
         Ok(r)
@@ -527,7 +529,7 @@ impl RootV2 {
         ensure!(!public_b64.is_empty(), "Нет встроенного ключа владельца");
         let pub_bytes = B64
             .decode(public_b64)
-            .context("Некорректный встроенный открытый ключ")?;
+            .context(crate::i18n::tr("Некорректный встроенный открытый ключ"))?;
         ensure!(pub_bytes.len() == 32, "Неверная длина встроенного ключа");
         let key_id = key_id_from_public(&pub_bytes);
         Ok(Self {
@@ -613,7 +615,9 @@ pub fn verify_root_upgrade(current: &RootV2, next: &RootV2, now_unix: u64) -> Re
         &preimage,
         &next.signatures,
     )
-    .context("Новый root не подтверждён действующим ключом")?;
+    .context(crate::i18n::tr(
+        "Новый root не подтверждён действующим ключом",
+    ))?;
     let next_active = next.signed.active_keys_for(None);
     verify_threshold_sigs(
         &next_active,
@@ -621,7 +625,7 @@ pub fn verify_root_upgrade(current: &RootV2, next: &RootV2, now_unix: u64) -> Re
         &preimage,
         &next.signatures,
     )
-    .context("Новый root не подтверждён новым ключом")?;
+    .context(crate::i18n::tr("Новый root не подтверждён новым ключом"))?;
     Ok(())
 }
 
@@ -732,7 +736,7 @@ pub fn verify_manifest(
         &preimage,
         &manifest.signatures,
     )
-    .context("Неверная подпись манифеста v2")?;
+    .context(crate::i18n::tr("Неверная подпись манифеста v2"))?;
 
     if mode != VerifyMode::CacheOnly
         && let Some(st) = state
@@ -763,7 +767,7 @@ pub fn verify_manifest(
             let installed = st
                 .installed_version
                 .as_deref()
-                .context("Продукт ещё не установлен")?;
+                .context(crate::i18n::tr("Продукт ещё не установлен"))?;
             let inst_ver = number(installed)?;
             ensure!(
                 cand_ver > inst_ver,
@@ -911,7 +915,9 @@ fn ensure_parent_dir(path: &Path) -> Result<()> {
 }
 
 fn write_atomic_private(path: &Path, bytes: &[u8]) -> Result<()> {
-    let parent = path.parent().context("Нет родительского каталога")?;
+    let parent = path
+        .parent()
+        .context(crate::i18n::tr("Нет родительского каталога"))?;
     fs::create_dir_all(parent)?;
     ensure!(
         !is_reparse_point(path)?,
@@ -1035,8 +1041,9 @@ pub fn stage_and_replace_dir(
             if target.exists() {
                 let bak = rel_to_os_path(&backup_dir, &f.path)?;
                 ensure_parent_dir(&bak)?;
-                fs::rename(&target, &bak)
-                    .with_context(|| format!("Файл занят или недоступен для замены: {}", f.path))?;
+                fs::rename(&target, &bak).with_context(|| {
+                    crate::i18n::trs(format!("Файл занят или недоступен для замены: {}", f.path))
+                })?;
                 backed_up.push(f.path.clone());
             }
         }
@@ -1208,7 +1215,7 @@ impl UpdateCache {
         let current = self
             .root
             .as_ref()
-            .context("Нет корневого доверия root.v2.json")?;
+            .context(crate::i18n::tr("Нет корневого доверия root.v2.json"))?;
         verify_root_upgrade(current, &next, now_unix)?;
         write_atomic_private(
             &self.root_dir.join("root.v2.json"),
@@ -1351,10 +1358,9 @@ impl UpdateCache {
         source_files_dir: &Path,
         now_unix: u64,
     ) -> Result<()> {
-        let root = self
-            .root
-            .as_ref()
-            .context("Нет встроенного ключа владельца (root.v2.json)")?;
+        let root = self.root.as_ref().context(crate::i18n::tr(
+            "Нет встроенного ключа владельца (root.v2.json)",
+        ))?;
         verify_manifest(
             root,
             self.product_state(&manifest.signed.product),

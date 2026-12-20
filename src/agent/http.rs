@@ -183,18 +183,21 @@ pub fn parse_url(raw: &str) -> Result<ParsedUrl> {
     let (host, port) = if let Some(after_bracket) = authority.strip_prefix('[') {
         let end = after_bracket
             .find(']')
-            .context("Некорректный IPv6-адрес в URL")?;
+            .context(crate::i18n::tr("Некорректный IPv6-адрес в URL"))?;
         let host = after_bracket[..end].to_string();
         let rem = &after_bracket[end + 1..];
         let port = if let Some(p) = rem.strip_prefix(':') {
-            p.parse::<u16>().context("Некорректный порт в URL")?
+            p.parse::<u16>()
+                .context(crate::i18n::tr("Некорректный порт в URL"))?
         } else {
             ensure!(rem.is_empty(), "Некорректный хост в URL");
             default_port
         };
         (host, port)
     } else if let Some((h, p)) = authority.rsplit_once(':') {
-        let port = p.parse::<u16>().context("Некорректный порт в URL")?;
+        let port = p
+            .parse::<u16>()
+            .context(crate::i18n::tr("Некорректный порт в URL"))?;
         (h.to_string(), port)
     } else {
         (authority.to_string(), default_port)
@@ -352,7 +355,7 @@ pub fn send_stream(
             )
         };
     }
-    let session = Handle::new(raw_session).context("WinHttpOpen не удался")?;
+    let session = Handle::new(raw_session).context(crate::i18n::tr("WinHttpOpen не удался"))?;
 
     let send_ms = req.connect_timeout_ms.max(5_000);
     unsafe {
@@ -368,7 +371,7 @@ pub fn send_stream(
     let host_w = to_wide(&parsed.host);
     let connect =
         Handle::new(unsafe { WinHttpConnect(session.raw(), host_w.as_ptr(), parsed.port, 0) })
-            .context("WinHttpConnect не удался")?;
+            .context(crate::i18n::tr("WinHttpConnect не удался"))?;
 
     let verb_w = to_wide(req.method);
     let path_w = to_wide(&parsed.path_and_query);
@@ -384,7 +387,7 @@ pub fn send_stream(
             flags,
         )
     })
-    .context("WinHttpOpenRequest не удался")?;
+    .context(crate::i18n::tr("WinHttpOpenRequest не удался"))?;
 
     let _cancel_guard = cancel.map(|c| {
         let slot = Arc::clone(&request.0);
@@ -408,7 +411,8 @@ pub fn send_stream(
         ensure!(ok != 0, "WinHttpAddRequestHeaders не удался");
     }
 
-    let body_len = u32::try_from(req.body.len()).context("Слишком большое тело HTTP-запроса")?;
+    let body_len = u32::try_from(req.body.len())
+        .context(crate::i18n::tr("Слишком большое тело HTTP-запроса"))?;
     let body_ptr = if req.body.is_empty() {
         null()
     } else {
@@ -421,7 +425,8 @@ pub fn send_stream(
         if cancel.is_some_and(|c| c.is_stopped()) {
             bail!("Остановлено пользователем");
         }
-        return Err(std::io::Error::last_os_error()).context("Ошибка отправки HTTP-запроса");
+        return Err(std::io::Error::last_os_error())
+            .context(crate::i18n::tr("Ошибка отправки HTTP-запроса"));
     }
 
     let recv = unsafe { WinHttpReceiveResponse(request.raw(), std::ptr::null_mut()) };
@@ -429,7 +434,8 @@ pub fn send_stream(
         if cancel.is_some_and(|c| c.is_stopped()) {
             bail!("Остановлено пользователем");
         }
-        return Err(std::io::Error::last_os_error()).context("Ошибка получения HTTP-ответа");
+        return Err(std::io::Error::last_os_error())
+            .context(crate::i18n::tr("Ошибка получения HTTP-ответа"));
     }
 
     let meta = HttpMeta {
@@ -455,7 +461,8 @@ pub fn send_stream(
             if cancel.is_some_and(|c| c.is_stopped()) {
                 bail!("Остановлено пользователем");
             }
-            return Err(std::io::Error::last_os_error()).context("Ошибка чтения HTTP-ответа");
+            return Err(std::io::Error::last_os_error())
+                .context(crate::i18n::tr("Ошибка чтения HTTP-ответа"));
         }
         if read == 0 {
             break;

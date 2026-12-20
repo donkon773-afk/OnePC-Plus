@@ -48,8 +48,8 @@ fn frames_mouse_keys_and_two_explorers() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let n = Node::start("127.0.0.1:0".parse()?, &dir.path().join("node"))?;
     let root = Item::folder(None, dir.path().display().to_string());
-    let a = root.child("Книга.txt", false)?;
-    let b = root.child("Архив", true)?;
+    let a = root.child(crate::i18n::tr("Книга.txt"), false)?;
+    let b = root.child(crate::i18n::tr("Архив"), true)?;
     fs::write(&a.path, "abc")?;
     fs::create_dir(&b.path)?;
     let mut desk = Workspace {

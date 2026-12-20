@@ -16,8 +16,8 @@ impl Target {
     }
     pub fn label(&self) -> String {
         match self {
-            Self::Window(w) => format!("Окно PID {}", w.pid),
-            Self::Desktop(m) => format!("Рабочий стол {}", m.label()),
+            Self::Window(w) => crate::i18n::trs(format!("Окно PID {}", w.pid)),
+            Self::Desktop(m) => crate::i18n::trs(format!("Рабочий стол {}", m.label())),
         }
     }
     pub fn validate(&self, o: Options) -> Result<()> {

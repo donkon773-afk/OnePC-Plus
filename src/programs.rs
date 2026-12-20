@@ -143,7 +143,7 @@ fn drain(mut stream: impl Read + Send + 'static) -> mpsc::Receiver<String> {
             String::from_utf16_lossy(&wide[..n as usize])
         });
         if truncated {
-            text.push_str("\n[вывод сокращён]")
+            text.push_str(crate::i18n::tr("\n[вывод сокращён]"))
         }
         let _ = tx.send(text);
     });
@@ -173,14 +173,14 @@ pub fn console(path: String, args: Vec<String>, check: impl Fn() -> Result<()>) 
         if let Some(status) = child.try_wait()? {
             let read = |rx: mpsc::Receiver<String>| {
                 rx.recv_timeout(Duration::from_secs(1))
-                    .unwrap_or_else(|_| "[канал не закрыт]".into())
+                    .unwrap_or_else(|_| crate::i18n::tr("[канал не закрыт]").into())
             };
-            let output = format!(
+            let output = crate::i18n::trs(format!(
                 "Код завершения {} \nstdout\n{}\nstderr\n{}",
                 status.code().unwrap_or(-1),
                 read(stdout),
                 read(stderr)
-            );
+            ));
             check()?;
             return Ok(Reply::Output(output));
         }

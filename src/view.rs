@@ -124,7 +124,7 @@ impl Shortcut {
             (9, "Tab"),
             (27, "Esc"),
             (13, "Enter"),
-            (32, "Пробел"),
+            (32, crate::i18n::tr("Пробел")),
             (46, "Del"),
             (45, "Ins"),
             (8, "Backspace"),
@@ -138,7 +138,7 @@ impl Shortcut {
             (34, "PgDn"),
             (44, "PrtSc"),
             (19, "Pause"),
-            (93, "Меню"),
+            (93, crate::i18n::tr("Меню")),
         ]
         .into_iter()
         .map(|(vk, s)| (vk, s.into()))
@@ -165,7 +165,10 @@ impl Shortcut {
                     }
                 });
             if ui
-                .add_enabled(events.is_empty(), egui::Button::new("Отправить сочетание"))
+                .add_enabled(
+                    events.is_empty(),
+                    egui::Button::new(crate::i18n::tr("Отправить сочетание")),
+                )
                 .clicked()
             {
                 events.push(Input::ReleaseAll);
@@ -261,7 +264,7 @@ impl Viewer {
         {
             let mut s = shared.lock().unwrap();
             s.busy = true;
-            s.status = "Ожидание разрешения на другом ПК…".into();
+            s.status = crate::i18n::tr("Ожидание разрешения на другом ПК…").into();
         }
         thread::spawn(move || {
             let result = (|| -> Result<()> {
@@ -273,7 +276,11 @@ impl Viewer {
                         o.full = true;
                         o.print = false;
                     }
-                    n.audit(&format!("Видеосеанс · {} · {}", p.addr, target.label()))?;
+                    n.audit(&crate::i18n::trs(format!(
+                        "Видеосеанс · {} · {}",
+                        p.addr,
+                        target.label()
+                    )))?;
                     let mut c = n.id.connect(p.addr, p.key)?;
                     c.put(&Request::Stream(target.clone(), o, udp))?;
                     match c.get::<Reply>(4096)? {
@@ -335,14 +342,19 @@ impl Viewer {
                         };
                         list.into_iter()
                             .find(|w| w.pid == pid)
-                            .context("У PID пока нет доступного окна. Обновите список вручную.")?
+                            .context(crate::i18n::tr(
+                                "У PID пока нет доступного окна. Обновите список вручную.",
+                            ))?
                     }
                 };
                 ensure!(!shared.lock().unwrap().stop);
                 if native {
                     return connect(video::Target::Window(w), options);
                 }
-                n.audit(&format!("Управление · {} · PID {}", p.addr, w.pid))?;
+                n.audit(&crate::i18n::trs(format!(
+                    "Управление · {} · PID {}",
+                    p.addr, w.pid
+                )))?;
                 let mut c = n.id.connect(p.addr, p.key)?;
                 c.put(&Request::Control(w, options))?;
                 match c.get::<Reply>(4096)? {
@@ -420,7 +432,7 @@ impl Viewer {
                     }
                     if frames % 10 == 1 || !f.focus {
                         let stage = |i: usize| summary(history.iter().map(|row| row[i]));
-                        s.status = format!(
+                        s.status = crate::i18n::trs(format!(
                             "{} · {} · {:.1} кадр/с · {:.2} Мбит/с · пропущено {} {}\nмс p50/p95 · захват {} · кодер {} · сеть и очередь {} · декодер {} · до текстуры {} · до декодирования {} {}",
                             if f.wgc { "WGC" } else { "PrintWindow" },
                             if f.nvenc { "NVENC" } else { "DEFLATE" },
@@ -430,7 +442,7 @@ impl Viewer {
                             if f.focus {
                                 ""
                             } else {
-                                "Окно не в фокусе на удалённом ПК"
+                                crate::i18n::tr("Окно не в фокусе на удалённом ПК")
                             },
                             stage(0),
                             stage(1),
@@ -438,8 +450,12 @@ impl Viewer {
                             stage(3),
                             summary(s.lags.iter().copied()),
                             stage(4),
-                            if local { "" } else { "(оценка RTT/2)" }
-                        );
+                            if local {
+                                ""
+                            } else {
+                                crate::i18n::tr("(оценка RTT/2)")
+                            }
+                        ));
                     }
                     // A superseded image never reached the texture. Leave that cell empty.
                     s.flush_frame(None)?;
@@ -471,10 +487,10 @@ impl Viewer {
             s.latest = None;
             s.status = match result {
                 Ok(()) if !s.monitors.is_empty() => {
-                    format!("Доступно мониторов · {}", s.monitors.len())
+                    crate::i18n::trs(format!("Доступно мониторов · {}", s.monitors.len()))
                 }
-                Ok(()) => format!("Доступных окон · {}", s.list.len()),
-                Err(e) => format!("Сеанс завершён · {e:#}"),
+                Ok(()) => crate::i18n::trs(format!("Доступных окон · {}", s.list.len())),
+                Err(e) => crate::i18n::trs(format!("Сеанс завершён · {e:#}")),
             };
         });
     }
@@ -484,25 +500,30 @@ impl Viewer {
             self.peer = peers.first().copied()
         }
         let Some(p) = self.peer else {
-            ui.label("Нужен подключённый узел с полным доступом.");
+            ui.label(crate::i18n::tr(
+                "Нужен подключённый узел с полным доступом.",
+            ));
             return;
         };
         let mut task = None;
         let mut state = self.state.lock().unwrap();
         if state.busy {
             ui.ctx().request_repaint_after(Duration::from_millis(200));
-            if ui.button("Отключиться").clicked() {
+            if ui.button(crate::i18n::tr("Отключиться")).clicked() {
                 drop(state);
                 self.stop();
                 return;
             }
             if state.remote_desktop {
-                ui.label("Для сочетаний, которые перехватывает Windows или окно просмотра");
+                ui.label(crate::i18n::tr(
+                    "Для сочетаний, которые перехватывает Windows или окно просмотра",
+                ));
                 self.shortcut.ui(ui, &mut state.events);
             }
             if state.record.is_some() {
-                ui.label("Идёт запись CSV в профиль…");
-            } else if self.texture.is_some() && ui.button("Записать замер 30 с").clicked()
+                ui.label(crate::i18n::tr("Идёт запись CSV в профиль…"));
+            } else if self.texture.is_some()
+                && ui.button(crate::i18n::tr("Записать замер 30 с")).clicked()
             {
                 match Recording::new(n) {
                     Ok(v) => state.record = Some(v),
@@ -531,11 +552,13 @@ impl Viewer {
                 for peer in peers {
                     ui.selectable_value(&mut self.peer, Some(*peer), peer.addr.to_string());
                 }
-                if ui.button("Весь рабочий стол · выбрать монитор").clicked()
+                if ui
+                    .button(crate::i18n::tr("Весь рабочий стол · выбрать монитор"))
+                    .clicked()
                 {
                     task = Some(Task::Monitors);
                 }
-                if ui.button("Получить список окон").clicked() {
+                if ui.button(crate::i18n::tr("Получить список окон")).clicked() {
                     task = Some(Task::List)
                 }
             });
@@ -546,67 +569,78 @@ impl Viewer {
             }
             ui.checkbox(
                 &mut self.tcp,
-                "Только TCP для окна D3D11 (по умолчанию UDP с резервом TCP)",
+                crate::i18n::tr("Только TCP для окна D3D11 (по умолчанию UDP с резервом TCP)"),
             );
             for monitor in &state.monitors {
                 if ui
-                    .button(format!("Открыть · {}", monitor.label()))
+                    .button(crate::i18n::trs(format!("Открыть · {}", monitor.label())))
                     .clicked()
                 {
                     task = Some(Task::Desktop(monitor.clone()));
                 }
             }
-            ui.label("Весь монитор · системный ввод и обмен текстом по разрешению. F8 — сменить ПК, F11 — весь экран, F12 — выход.");
-            ui.label(
+            ui.label(crate::i18n::tr("Весь монитор · системный ввод и обмен текстом по разрешению. F8 — сменить ПК, F11 — весь экран, F12 — выход."));
+            ui.label(crate::i18n::tr(
                 "F6 — отправить буфер, F7 — получить. В едином режиме F9 — Win, F10 — Alt+Tab.",
-            );
+            ));
             ui.separator();
             ui.checkbox(
                 &mut self.native,
-                "Окно D3D11 · NVENC и аппаратное декодирование",
+                crate::i18n::tr("Окно D3D11 · NVENC и аппаратное декодирование"),
             );
             if !self.native || self.options.game {
                 ui.checkbox(
                     &mut self.options.hardware,
-                    "NVENC H.264 через FFmpeg на обоих ПК",
+                    crate::i18n::tr("NVENC H.264 через FFmpeg на обоих ПК"),
                 );
             }
             if self.options.game {
-                ui.label("Игровой режим использует встроенный просмотр.");
+                ui.label(crate::i18n::tr(
+                    "Игровой режим использует встроенный просмотр.",
+                ));
             }
             ui.horizontal_wrapped(|ui| {
                 for fps in [30, 60, 120, 144] {
-                    ui.radio_value(&mut self.options.fps, fps, format!("{fps} кадр/с"));
+                    ui.radio_value(
+                        &mut self.options.fps,
+                        fps,
+                        crate::i18n::trs(format!("{fps} кадр/с")),
+                    );
                 }
                 ui.add(
                     egui::DragValue::new(&mut self.options.mbps)
                         .range(1..=120)
-                        .suffix(" Мбит/с"),
+                        .suffix(crate::i18n::tr(" Мбит/с")),
                 );
             });
             ui.checkbox(
                 &mut self.options.print,
-                "Принудительно PrintWindow (по умолчанию WGC с откатом)",
+                crate::i18n::tr("Принудительно PrintWindow (по умолчанию WGC с откатом)"),
             );
             ui.checkbox(
                 &mut self.options.full,
-                "Полное управление · системные мышь и клавиатура (только в фокусе)",
+                crate::i18n::tr(
+                    "Полное управление · системные мышь и клавиатура (только в фокусе)",
+                ),
             );
             if self.options.full {
                 ui.checkbox(
                     &mut self.options.game,
-                    "Игровой режим · выход F12. Античит может отклонить ввод.",
+                    crate::i18n::tr("Игровой режим · выход F12. Античит может отклонить ввод."),
                 );
             } else {
                 self.options.game = false;
             }
-            field(ui, "Путь к EXE на узле", &mut self.exe);
-            if ui.button("Запустить там и показать здесь").clicked() {
+            field(ui, crate::i18n::tr("Путь к EXE на узле"), &mut self.exe);
+            if ui
+                .button(crate::i18n::tr("Запустить там и показать здесь"))
+                .clicked()
+            {
                 task = Some(Task::Start(self.exe.clone()))
             }
-            ui.label(
+            ui.label(crate::i18n::tr(
                 "Окно останется видимым на удалённом ПК. Владелец отдельно разрешает управление.",
-            );
+            ));
             for w in &state.list {
                 if ui.button(format!("{} · PID {}", w.title, w.pid)).clicked() {
                     task = Some(Task::Control(w.clone()))
@@ -615,14 +649,16 @@ impl Viewer {
         }
         ui.label(&state.status);
         if let Some(t) = &self.texture {
-            ui.label("Щёлкните по изображению для ввода · для выхода нажмите «Отключиться»");
+            ui.label(crate::i18n::tr(
+                "Щёлкните по изображению для ввода · для выхода нажмите «Отключиться»",
+            ));
             let size = t.size_vec2();
             let scale = (ui.available_width() / size.x)
                 .min((ui.ctx().screen_rect().height() - 230.).max(120.) / size.y)
                 .min(1.);
             let r = ui.add(egui::Image::new((t.id(), size * scale)).sense(egui::Sense::click()));
             if self.options.game {
-                ui.label("F12 — освободить мышь");
+                ui.label(crate::i18n::tr("F12 — освободить мышь"));
             }
             ui.input(|i| state.inputs(&r, i, self.options.game));
         }
@@ -878,7 +914,7 @@ fn raw_keys() {
             modifiers: Default::default(),
         });
     }
-    input.events.push(Event::Text("ф".into()));
+    input.events.push(Event::Text(crate::i18n::tr("ф").into()));
     let _ = ctx.run(input, |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| {
             let r = ui.button("viewer");
@@ -903,7 +939,7 @@ fn embedded_input_is_scoped_to_the_active_window() {
     }
     let ctx = egui::Context::default();
     let raw = egui::RawInput {
-        events: vec![egui::Event::Text("тест".into())],
+        events: vec![egui::Event::Text(crate::i18n::tr("тест").into())],
         ..Default::default()
     };
     let _ = ctx.run(raw, |ctx| {

@@ -69,7 +69,7 @@ pub(crate) fn binary(name: &str) -> Result<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|p| p.join(name))
         .find(|p| p.is_absolute() && p.is_file())
-        .with_context(|| format!("Нет {name} в PATH"))
+        .with_context(|| crate::i18n::trs(format!("Нет {name} в PATH")))
 }
 pub fn tools() -> Result<()> {
     binary("ffmpeg.exe")?;
@@ -157,7 +157,10 @@ pub fn serve(
             ensure!(size > 0);
             save(
                 c,
-                tmp.path().join(plan.part(i)).to_str().context("Путь")?,
+                tmp.path()
+                    .join(plan.part(i))
+                    .to_str()
+                    .context(crate::i18n::tr("Путь"))?,
                 size,
                 &check,
                 |_, _| {},
@@ -165,7 +168,7 @@ pub fn serve(
         } else {
             ensure!(size == 0)
         }
-        n.audit(&format!("{} · часть {i}", code(&c.peer)))?;
+        n.audit(&crate::i18n::trs(format!("{} · часть {i}", code(&c.peer))))?;
         let pulse = std::cell::RefCell::new((Instant::now(), &mut *c));
         let result = process(&plan, i, tmp.path(), &|| {
             check()?;
@@ -181,7 +184,7 @@ pub fn serve(
         c.put(&Reply::Size(len))?;
         send_file(c, &mut f, len, &check, |_, _| {})?;
     }
-    Ok(Reply::Ok("Очередь завершена".into()))
+    Ok(Reply::Ok(crate::i18n::tr("Очередь завершена").into()))
 }
 fn expect(c: &mut Channel) -> Result<Reply> {
     match c.get(65536)? {
@@ -215,7 +218,9 @@ fn remote(c: &mut Channel, plan: &Plan, i: u32, dir: &Path, meter: &mut Meter) -
     ensure!((1..=LIMIT).contains(&len));
     save(
         c,
-        dir.join(plan.result(i)).to_str().context("Путь")?,
+        dir.join(plan.result(i))
+            .to_str()
+            .context(crate::i18n::tr("Путь"))?,
         len,
         || Ok(()),
         |_, _| {},
@@ -278,7 +283,8 @@ impl Progress {
         for (&i, (start, second)) in &mut self.running {
             if !*second && start.elapsed().as_secs_f32() > (1.5 * median).max(5.) {
                 *second = true;
-                self.notes.push(format!("Повтор хвоста · часть {i}"));
+                self.notes
+                    .push(crate::i18n::trs(format!("Повтор хвоста · часть {i}")));
                 return Some(i);
             }
         }
@@ -288,14 +294,16 @@ impl Progress {
         if let Err(e) = r {
             if self.running.get(&i).is_some_and(|v| v.1) {
                 self.running.insert(i, (Instant::now(), false));
-                self.notes
-                    .push(format!("{name} отключён · часть {i} ещё в работе · {e:#}"));
+                self.notes.push(crate::i18n::trs(format!(
+                    "{name} отключён · часть {i} ещё в работе · {e:#}"
+                )));
                 return false;
             }
             self.running.remove(&i);
             self.pending.push_front(i);
-            self.notes
-                .push(format!("{name} отключён · часть {i} в очереди · {e:#}"));
+            self.notes.push(crate::i18n::trs(format!(
+                "{name} отключён · часть {i} в очереди · {e:#}"
+            )));
             return false;
         }
         self.running.remove(&i);
@@ -316,7 +324,9 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
     // полноэкранной игры.
     let mut selected = vec![];
     for &peer in peers {
-        let name = peer.map_or("Этот ПК".into(), |x| x.addr.to_string());
+        let name = peer.map_or(crate::i18n::tr("Этот ПК").into(), |x| {
+            x.addr.to_string()
+        });
         let ok = match peer {
             None => n.stats.lock().unwrap().profile.available(),
             // Профиль узла берём из кэша опроса Monitor (обновляется каждую
@@ -334,7 +344,9 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
         } else {
             note(
                 s,
-                format!("{name} пропущен · батарея без сети или полноэкранная игра"),
+                crate::i18n::trs(format!(
+                    "{name} пропущен · батарея без сети или полноэкранная игра"
+                )),
             );
         }
     }
@@ -345,12 +357,17 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
     let peers = &selected[..];
     // One outstanding chunk per worker. Idle workers remain available for failed leases.
     let ready = std::sync::Barrier::new(peers.len());
-    note(s, "Подключение и подтверждение на выбранных узлах…");
+    note(
+        s,
+        crate::i18n::tr("Подключение и подтверждение на выбранных узлах…"),
+    );
     thread::scope(|scope| {
         for &peer in peers {
             let ready = &ready;
             scope.spawn(move || {
-                let name = peer.map_or("Этот ПК".into(), |x| x.addr.to_string());
+                let name = peer.map_or(crate::i18n::tr("Этот ПК").into(), |x| {
+                    x.addr.to_string()
+                });
                 let connect = || -> Result<Option<Channel>> {
                     let Some(x) = peer else { return Ok(None) };
                     if matches!(p.mode, Mode::Video(_)) {
@@ -365,12 +382,12 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
                 let mut channel = match connect() {
                     Ok(v) => v,
                     Err(e) => {
-                        note(s, format!("{name} пропущен · {e:#}"));
+                        note(s, crate::i18n::trs(format!("{name} пропущен · {e:#}")));
                         ready.wait();
                         return;
                     }
                 };
-                note(s, format!("{name} готов"));
+                note(s, crate::i18n::trs(format!("{name} готов")));
                 ready.wait();
                 let mut retried = false;
                 loop {
@@ -394,7 +411,9 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
                     let attempt = thread::spawn(move || {
                         let mut m = Meter::default();
                         let result = (|| -> Result<tempfile::TempDir> {
-                            let tmp = tempfile::tempdir_in(base.parent().context("Папка")?)?;
+                            let tmp = tempfile::tempdir_in(
+                                base.parent().context(crate::i18n::tr("Папка"))?,
+                            )?;
                             if matches!(plan.mode, Mode::Video(_)) {
                                 let file = plan.part(i);
                                 fs::hard_link(base.join(&file), tmp.path().join(file))?;
@@ -434,9 +453,11 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
                             )
                         })
                     {
-                        let _ = n.audit(&format!("{name} · часть {i} · аренда истекла"));
+                        let _ = n.audit(&crate::i18n::trs(format!(
+                            "{name} · часть {i} · аренда истекла"
+                        )));
                         expired = true;
-                        r = r.context("аренда истекла");
+                        r = r.context(crate::i18n::tr("аренда истекла"));
                     }
                     {
                         let sum = g.meters.entry(name.clone()).or_default();
@@ -465,7 +486,10 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
                             return;
                         };
                         channel = next;
-                        note(s, format!("{name} вернулся после истечения аренды"));
+                        note(
+                            s,
+                            crate::i18n::trs(format!("{name} вернулся после истечения аренды")),
+                        );
                     }
                 }
                 if let Some(mut c) = channel {
@@ -512,12 +536,12 @@ fn probe(path: &Path) -> Result<Info> {
     let v = &json["streams"][0];
     let frames = v["nb_read_frames"]
         .as_str()
-        .context("Нет кадров")?
+        .context(crate::i18n::tr("Нет кадров"))?
         .parse()?;
     let seconds = v["duration"]
         .as_str()
         .or_else(|| json["format"]["duration"].as_str())
-        .context("Нет длительности")?
+        .context(crate::i18n::tr("Нет длительности"))?
         .parse()?;
     let (a, b) = v["avg_frame_rate"]
         .as_str()
@@ -553,22 +577,25 @@ fn video(
     );
     let start = Instant::now();
     let info = probe(input)?;
-    stage(s, "Подсчёт", start);
+    stage(s, crate::i18n::tr("Подсчёт"), start);
     let (ffv1, compare) = {
         let g = s.lock().unwrap();
         (g.ffv1, g.compare)
     };
     let mut copy = !ffv1;
     loop {
-        let tmp = tempfile::tempdir_in(out.parent().context("Папка")?)?;
+        let tmp = tempfile::tempdir_in(out.parent().context(crate::i18n::tr("Папка"))?)?;
         let d = tmp.path();
         let split_start = Instant::now();
         let parts = split_video(d, input, &info, chunk, copy, s);
-        stage(s, "Нарезка", split_start);
+        stage(s, crate::i18n::tr("Нарезка"), split_start);
         let plan = match parts {
             Ok(p) => p,
             Err(e) if copy => {
-                note(s, format!("Нарезка copy · {e:#} · повтор FFV1"));
+                note(
+                    s,
+                    crate::i18n::trs(format!("Нарезка copy · {e:#} · повтор FFV1")),
+                );
                 copy = false;
                 continue;
             }
@@ -576,17 +603,20 @@ fn video(
         };
         note(
             s,
-            format!(
+            crate::i18n::trs(format!(
                 "{} кадров · {} частей · {:?}",
                 info.frames, plan.count, plan.mode
-            ),
+            )),
         );
         let dispatch_start = Instant::now();
         dispatch(n, peers, &plan, d, s)?;
-        stage(s, "Очередь", dispatch_start);
+        stage(s, crate::i18n::tr("Очередь"), dispatch_start);
         match assemble(d, plan.count, input, &info, s) {
             Err(e) if copy => {
-                note(s, format!("Проверка copy · {e:#} · повтор FFV1"));
+                note(
+                    s,
+                    crate::i18n::trs(format!("Проверка copy · {e:#} · повтор FFV1")),
+                );
                 copy = false;
                 continue;
             }
@@ -594,7 +624,7 @@ fn video(
         }
         fs::hard_link(d.join("final.mp4"), out)?;
         let elapsed = start.elapsed().as_secs_f64();
-        stage(s, "Всего", start);
+        stage(s, crate::i18n::tr("Всего"), start);
         if compare {
             let t = Instant::now();
             run(
@@ -626,12 +656,12 @@ fn video(
             )?;
             note(
                 s,
-                format!(
+                crate::i18n::trs(format!(
                     "Монолит / очередь · {:.3}×",
                     t.elapsed().as_secs_f64() / elapsed
-                ),
+                )),
             );
-            stage(s, "Монолит", t)
+            stage(s, crate::i18n::tr("Монолит"), t)
         }
         return Ok(());
     }
@@ -750,7 +780,7 @@ fn assemble(d: &Path, count: u32, input: &Path, info: &Info, s: &Shared) -> Resu
         ]),
         &|| Ok(()),
     )?;
-    stage(s, "Склейка", t);
+    stage(s, crate::i18n::tr("Склейка"), t);
     let t = Instant::now();
     run(
         ff()?
@@ -770,23 +800,23 @@ fn assemble(d: &Path, count: u32, input: &Path, info: &Info, s: &Shared) -> Resu
             ]),
         &|| Ok(()),
     )?;
-    stage(s, "Звук", t);
+    stage(s, crate::i18n::tr("Звук"), t);
     let t = Instant::now();
     let file = d.join("final.mp4");
     let result = probe(&file)?;
     note(
         s,
-        format!(
+        crate::i18n::trs(format!(
             "Кадры {} → {} · длительность {:.3} → {:.3} с",
             info.frames, result.frames, info.seconds, result.seconds
-        ),
+        )),
     );
     ensure!(
         info.frames == result.frames
             && (info.seconds - result.seconds).abs() <= 1. / info.fps + 0.002,
         "Склейка не прошла проверку"
     );
-    stage(s, "Проверка", t);
+    stage(s, crate::i18n::tr("Проверка"), t);
     Ok(())
 }
 
@@ -830,7 +860,7 @@ impl Panel {
                 .unwrap_or_default();
             self.progress.lock().unwrap().finished = true;
         }
-        ui.heading("Совместный расчёт");
+        ui.heading(crate::i18n::tr("Совместный расчёт"));
         let running = !self.progress.lock().unwrap().finished;
         ui.add_enabled_ui(!running, |ui| {
             self.controls(ui, n, peers);
@@ -843,42 +873,51 @@ impl Panel {
     }
     fn controls(&mut self, ui: &mut Ui, n: &Arc<Node>, peers: &[Peer]) {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.render, false, "Видео → H.264");
-            ui.selectable_value(&mut self.render, true, "Рендер по кадрам");
+            ui.selectable_value(&mut self.render, false, crate::i18n::tr("Видео → H.264"));
+            ui.selectable_value(&mut self.render, true, crate::i18n::tr("Рендер по кадрам"));
         });
         if self.render {
-            field(ui, "EXE на каждом ПК", &mut self.input);
-            ui.label("По аргументу в строке. {frame} — номер, {out} — полный путь результата. Сцена нужна на каждом ПК. Возможны повторы.");
+            field(ui, crate::i18n::tr("EXE на каждом ПК"), &mut self.input);
+            ui.label(crate::i18n::tr("По аргументу в строке. {frame} — номер, {out} — полный путь результата. Сцена нужна на каждом ПК. Возможны повторы."));
             ui.text_edit_multiline(&mut self.args);
-            field(ui, "Расширение", &mut self.ext);
+            field(ui, crate::i18n::tr("Расширение"), &mut self.ext);
             ui.checkbox(
                 &mut self.duplicate_render,
-                "Дублировать хвост (программа может выполниться дважды)",
+                crate::i18n::tr("Дублировать хвост (программа может выполниться дважды)"),
             );
-            field(ui, "Новая папка результата", &mut self.out);
+            field(ui, crate::i18n::tr("Новая папка результата"), &mut self.out);
             ui.horizontal(|ui| {
-                ui.label("Первый кадр");
+                ui.label(crate::i18n::tr("Первый кадр"));
                 ui.add(egui::DragValue::new(&mut self.first));
-                ui.label("Количество");
+                ui.label(crate::i18n::tr("Количество"));
                 ui.add(egui::DragValue::new(&mut self.count).range(1..=10000));
             });
         } else {
             ui.horizontal_wrapped(|ui| {
-                ui.label("Нарезка");
+                ui.label(crate::i18n::tr("Нарезка"));
                 ui.radio_value(
                     &mut self.ffv1,
                     false,
-                    "Без перекодирования (меньше трафика)",
+                    crate::i18n::tr("Без перекодирования (меньше трафика)"),
                 );
-                ui.radio_value(&mut self.ffv1, true, "FFV1 (точно по кадрам)");
+                ui.radio_value(
+                    &mut self.ffv1,
+                    true,
+                    crate::i18n::tr("FFV1 (точно по кадрам)"),
+                );
             });
-            ui.checkbox(&mut self.compare, "Сравнить с монолитным FFmpeg");
-            field(ui, "Исходное видео CFR", &mut self.input);
-            field(ui, "Новый MP4", &mut self.out);
+            ui.checkbox(
+                &mut self.compare,
+                crate::i18n::tr("Сравнить с монолитным FFmpeg"),
+            );
+            field(ui, crate::i18n::tr("Исходное видео CFR"), &mut self.input);
+            field(ui, crate::i18n::tr("Новый MP4"), &mut self.out);
             ui.horizontal(|ui| {
-                ui.label("Кадров в части");
+                ui.label(crate::i18n::tr("Кадров в части"));
                 ui.add(egui::DragValue::new(&mut self.chunk).range(1..=100000));
-                ui.label("FFmpeg + FFprobe · нужен запас места под FFV1");
+                ui.label(crate::i18n::tr(
+                    "FFmpeg + FFprobe · нужен запас места под FFV1",
+                ));
             });
         }
         let mut ids = vec![];
@@ -886,7 +925,12 @@ impl Panel {
             for id in std::iter::once(None).chain(peers.iter().copied().map(Some)) {
                 let mut on = !self.excluded.contains(&id);
                 if ui
-                    .checkbox(&mut on, id.map_or("Этот ПК".into(), |x| x.addr.to_string()))
+                    .checkbox(
+                        &mut on,
+                        id.map_or(crate::i18n::tr("Этот ПК").into(), |x| {
+                            x.addr.to_string()
+                        }),
+                    )
                     .changed()
                 {
                     self.excluded.retain(|x| *x != id);
@@ -902,7 +946,7 @@ impl Panel {
         if ui
             .add_enabled(
                 !ids.is_empty(),
-                egui::Button::new("Запустить на выбранных ПК"),
+                egui::Button::new(crate::i18n::tr("Запустить на выбранных ПК")),
             )
             .clicked()
         {
@@ -929,7 +973,7 @@ impl Panel {
                 let start = Instant::now();
                 let result = (|| -> Result<()> {
                     let out = checked(&out)?;
-                    n.audit(&format!("Старт очереди · {ids:?}"))?;
+                    n.audit(&crate::i18n::trs(format!("Старт очереди · {ids:?}")))?;
                     if let Some(plan) = plan {
                         if ids.contains(&None) {
                             plan.validate()?
@@ -942,12 +986,12 @@ impl Panel {
                     }
                 })();
                 let msg = match result {
-                    Ok(()) => "Готово".into(),
-                    Err(e) => format!("Ошибка · {e:#}"),
+                    Ok(()) => crate::i18n::tr("Готово").into(),
+                    Err(e) => crate::i18n::trs(format!("Ошибка · {e:#}")),
                 };
                 note(
                     &s,
-                    format!("{msg} · {:.2} с", start.elapsed().as_secs_f32()),
+                    crate::i18n::trs(format!("{msg} · {:.2} с", start.elapsed().as_secs_f32())),
                 );
                 s.lock().unwrap().finished = true;
                 let path = n.profile.join(format!(
@@ -973,20 +1017,22 @@ impl Panel {
     fn show_progress(&self, ui: &mut Ui, p: &Progress) {
         ui.add(
             egui::ProgressBar::new(p.done as f32 / p.total.max(1) as f32)
-                .text(format!("Частей {} / {}", p.done, p.total)),
+                .text(crate::i18n::trs(format!("Частей {} / {}", p.done, p.total))),
         );
         for (name, (count, t)) in &p.contributions {
-            ui.label(format!("{name} · {count} частей · {t:.2} с"));
+            ui.label(crate::i18n::trs(format!(
+                "{name} · {count} частей · {t:.2} с"
+            )));
         }
         for (name, m) in &p.meters {
-            ui.label(format!(
+            ui.label(crate::i18n::trs(format!(
                 "{name} · ↑ {} Б ↓ {} Б · передача {:.3} с · обработка {:.3} с",
                 m.upload, m.download, m.transfer, m.work
-            ));
+            )));
         }
         ui.horizontal_wrapped(|ui| {
             for (name, t) in &p.stages {
-                ui.label(format!("{name} {t:.3} с"));
+                ui.label(crate::i18n::trs(format!("{name} {t:.3} с")));
             }
         });
         for line in &p.notes {
@@ -995,8 +1041,8 @@ impl Panel {
     }
     fn link_ui(&mut self, ui: &mut Ui) {
         ui.separator();
-        ui.heading("Нейросети · BlackFox Link");
-        field(ui, "Путь к bflink.exe", &mut self.link);
+        ui.heading(crate::i18n::tr("Нейросети · BlackFox Link"));
+        field(ui, crate::i18n::tr("Путь к bflink.exe"), &mut self.link);
         let found = checked(&self.link).is_ok_and(|p| {
             p.is_file()
                 && p.file_name()
@@ -1004,28 +1050,31 @@ impl Panel {
         });
         ui.horizontal(|ui| {
             ui.label(if found {
-                "EXE найден"
+                crate::i18n::tr("EXE найден")
             } else {
-                "Укажите локальный bflink.exe"
+                crate::i18n::tr("Укажите локальный bflink.exe")
             });
             let launch = ui
-                .add_enabled(found, egui::Button::new("Открыть BlackFox Link"))
+                .add_enabled(
+                    found,
+                    egui::Button::new(crate::i18n::tr("Открыть BlackFox Link")),
+                )
                 .clicked();
-            if launch || ui.button("Проверить процесс").clicked() {
+            if launch || ui.button(crate::i18n::tr("Проверить процесс")).clicked() {
                 self.status = match metrics::processes() {
                     Ok(rows) if rows.iter().any(|r| r.2.eq_ignore_ascii_case("bflink.exe")) => {
-                        "Процесс запущен".into()
+                        crate::i18n::tr("Процесс запущен").into()
                     }
                     Ok(_) if launch => match Command::new(&self.link).spawn() {
                         Ok(mut child) => {
                             thread::spawn(move || {
                                 let _ = child.wait();
                             });
-                            "Запуск запрошен".into()
+                            crate::i18n::tr("Запуск запрошен").into()
                         }
                         Err(e) => e.to_string(),
                     },
-                    Ok(_) => "Процесс не найден".into(),
+                    Ok(_) => crate::i18n::tr("Процесс не найден").into(),
                     Err(e) => e.to_string(),
                 }
             }

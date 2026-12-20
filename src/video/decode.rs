@@ -125,12 +125,12 @@ impl Decoder {
                     }
                     r => r?,
                 }
-                let sample = sample.context("Нет результата DXVA")?;
+                let sample = sample.context(crate::i18n::tr("Нет результата DXVA"))?;
                 let number = (sample.GetSampleTime()? / duration) as u64;
                 let dx: IMFDXGIBuffer = sample
                     .GetBufferByIndex(0)?
                     .cast()
-                    .context("Декодер не отдал DXGI")?;
+                    .context(crate::i18n::tr("Декодер не отдал DXGI"))?;
                 let mut raw = std::ptr::null_mut();
                 dx.GetResource(&ID3D11Texture2D::IID, &mut raw)?;
                 let tex = ID3D11Texture2D::from_raw(raw);
@@ -244,7 +244,10 @@ impl Display {
         })
     }
     pub fn image(&self, ctx: &ID3D11DeviceContext) -> Result<crate::egui::ColorImage> {
-        let dst = self.staging.as_ref().context("Ожидалась текстура стола")?;
+        let dst = self
+            .staging
+            .as_ref()
+            .context(crate::i18n::tr("Ожидалась текстура стола"))?;
         let (w, h) = (self.size.0 as usize, self.size.1 as usize);
         let mut pixels = Vec::with_capacity(w * h);
         unsafe {

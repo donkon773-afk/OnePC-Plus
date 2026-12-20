@@ -70,15 +70,18 @@ pub fn api_call(node: &Arc<Node>, body: &[u8], client: &str) -> (u16, Value) {
         .to_string();
     if let Err(reason) = check_hard_forbidden(tool, &args) {
         let msg = format!("{reason:#}");
-        let _ = node.audit(&format!("MCP {client} ЗАПРЕТ [{device}] {tool}: {msg}"));
+        let _ = node.audit(&crate::i18n::trs(format!(
+            "MCP {client} ЗАПРЕТ [{device}] {tool}: {msg}"
+        )));
         return (200, json!({"ok": false, "output": msg}));
     }
     let _ = node.audit(&format!("MCP {client} [{device}] {tool}"));
 
     let cancel = CancelToken::new();
-    let _banner = node
-        .agent
-        .begin_local_run(&format!("Нейросеть (MCP) · {client}"), Arc::clone(&cancel));
+    let _banner = node.agent.begin_local_run(
+        &crate::i18n::trs(format!("Нейросеть (MCP) · {client}")),
+        Arc::clone(&cancel),
+    );
     let touched: Mutex<Vec<Peer>> = Mutex::new(Vec::new());
     let exec = {
         let ctx = ToolContext {
@@ -170,7 +173,9 @@ fn call_onepc(tool: &str, args: &Value) -> Result<(bool, String)> {
     let ep = discovery_paths()
         .iter()
         .find_map(|p| crate::integration::read_discovery_file(p).ok())
-        .context("OnePC Plus не запущен на этом ПК (нет файла обнаружения локального API)")?;
+        .context(crate::i18n::tr(
+            "OnePC Plus не запущен на этом ПК (нет файла обнаружения локального API)",
+        ))?;
     call_endpoint(&ep, tool, args)
 }
 
@@ -253,7 +258,7 @@ pub(crate) fn handle_message(
                 .unwrap_or_else(|| json!({}));
             let (ok, text) = match call(name, &args) {
                 Ok(r) => r,
-                Err(e) => (false, format!("Ошибка: {e:#}")),
+                Err(e) => (false, crate::i18n::trs(format!("Ошибка: {e:#}"))),
             };
             json!({"content": [{"type": "text", "text": text}], "isError": !ok})
         }

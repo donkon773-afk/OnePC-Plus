@@ -155,7 +155,7 @@ impl Settings {
         if path.try_exists()? {
             private_acl(&path)?;
             return serde_json::from_slice(&protect(std::fs::read(path)?, false)?)
-                .context("Повреждены настройки");
+                .context(crate::i18n::tr("Повреждены настройки"));
         }
         let pair = crate::wire::generate()?;
         let data = Self {
@@ -175,7 +175,8 @@ impl Settings {
     }
     pub fn save(&self, dir: &Path) -> Result<()> {
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-        private_acl(tmp.path()).context("Не удалось ограничить доступ к настройкам")?;
+        private_acl(tmp.path())
+            .context(crate::i18n::tr("Не удалось ограничить доступ к настройкам"))?;
         tmp.write_all(&protect(serde_json::to_vec(self)?, true)?)?;
         tmp.as_file().sync_all()?;
         tmp.persist(dir.join("trust.dat"))?;

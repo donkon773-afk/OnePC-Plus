@@ -40,8 +40,8 @@ impl Workspace {
     }
     pub fn bar(&mut self, ui: &mut Ui, tab: &mut usize, hosts: &[Host]) {
         if ui
-            .selectable_label(*tab == 6, "Стол")
-            .on_hover_text("Показать стол · свернуть все окна")
+            .selectable_label(*tab == 6, crate::i18n::tr("Стол"))
+            .on_hover_text(crate::i18n::tr("Показать стол · свернуть все окна"))
             .clicked()
         {
             if *tab == 6 {
@@ -54,25 +54,25 @@ impl Workspace {
             self.start = false
         }
         if ui
-            .selectable_label(self.start && *tab == 6, "Пуск")
+            .selectable_label(self.start && *tab == 6, crate::i18n::tr("Пуск"))
             .clicked()
         {
             *tab = 6;
             self.start = !self.start
         }
-        if ui.button("+ Проводник").clicked() {
+        if ui.button(crate::i18n::tr("+ Проводник")).clicked() {
             *tab = 6;
             self.bar_new = true;
             self.start = false
         }
-        ui.menu_button("Система", |ui| {
+        ui.menu_button(crate::i18n::tr("Система"), |ui| {
             for (i, s) in [
-                "Программы и консоль",
-                "Файлы",
-                "Процессы",
-                "Ресурсы",
-                "Окна и мониторы",
-                "Расчёты",
+                crate::i18n::tr("Программы и консоль"),
+                crate::i18n::tr("Файлы"),
+                crate::i18n::tr("Процессы"),
+                crate::i18n::tr("Ресурсы"),
+                crate::i18n::tr("Окна и мониторы"),
+                crate::i18n::tr("Расчёты"),
             ]
             .iter()
             .enumerate()
@@ -85,9 +85,9 @@ impl Workspace {
             }
             if ui
                 .button(if self.windowed {
-                    "На весь экран"
+                    crate::i18n::tr("На весь экран")
                 } else {
-                    "Оконный режим"
+                    crate::i18n::tr("Оконный режим")
                 })
                 .clicked()
             {
@@ -97,9 +97,9 @@ impl Workspace {
                 ui.close_menu()
             }
         });
-        ui.menu_button("Окна ПК", |ui| {
+        ui.menu_button(crate::i18n::tr("Окна ПК"), |ui| {
             if hosts.len() == 1 {
-                ui.label("Нет подключённых ПК");
+                ui.label(crate::i18n::tr("Нет подключённых ПК"));
             }
             for h in hosts {
                 if let Some(p) = h.id
@@ -111,7 +111,7 @@ impl Workspace {
                 }
             }
             ui.separator();
-            if ui.button("Весь монитор…").clicked() {
+            if ui.button(crate::i18n::tr("Весь монитор…")).clicked() {
                 *tab = 4;
                 ui.close_menu()
             }
@@ -151,16 +151,19 @@ impl Workspace {
             .show(env.ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_width(size.x - 24.);
-                    ui.heading("Пуск");
+                    ui.heading(crate::i18n::tr("Пуск"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.search)
-                            .hint_text("Программы, файлы и папки обеих машин")
+                            .hint_text(crate::i18n::tr("Программы, файлы и папки обеих машин"))
                             .desired_width(f32::INFINITY),
                     );
                     let needle = self.search.to_lowercase();
                     ui.horizontal_wrapped(|ui| {
                         for h in env.hosts {
-                            if ui.button(format!("Диски · {}", h.label)).clicked() {
+                            if ui
+                                .button(crate::i18n::trs(format!("Диски · {}", h.label)))
+                                .clicked()
+                            {
                                 self.explorer(env.node, Item::folder(h.id, String::new()));
                                 self.start = false
                             }
@@ -188,7 +191,7 @@ impl Workspace {
                             let results: Vec<_> =
                                 apps.iter().filter(|(k, _)| k.contains(&needle)).collect();
                             if results.is_empty() {
-                                ui.label("Нет программ по запросу");
+                                ui.label(crate::i18n::tr("Нет программ по запросу"));
                             }
                             egui::ScrollArea::vertical()
                                 .id_salt("start-apps")
@@ -204,10 +207,10 @@ impl Workspace {
                                                         egui::Button::new(short(app.name, 24))
                                                             .truncate(),
                                                     )
-                                                    .on_hover_text(format!(
+                                                    .on_hover_text(crate::i18n::trs(format!(
                                                         "Авто · {} · {path}",
                                                         h.label
-                                                    ));
+                                                    )));
                                                 if r.clicked() {
                                                     self.dialog =
                                                         Some(Dialog::Confirm(Change::Open(Item {
@@ -484,7 +487,7 @@ impl Workspace {
             }
             let r = ui.add(
                 egui::TextEdit::singleline(&mut f.address)
-                    .hint_text("Путь")
+                    .hint_text(crate::i18n::tr("Путь"))
                     .desired_width((ui.available_width() - 53.).max(42.)),
             );
             if ui.button("→").clicked()
@@ -496,7 +499,7 @@ impl Workspace {
         ui.horizontal(|ui| {
             let filter = ui.add(
                 egui::TextEdit::singleline(&mut f.filter)
-                    .hint_text("Найти в папке")
+                    .hint_text(crate::i18n::tr("Найти в папке"))
                     .desired_width((ui.available_width() - 130.).max(55.)),
             );
             if filter.changed() && self.selection.scope == id {
@@ -505,7 +508,7 @@ impl Workspace {
             if f.loading {
                 ui.spinner();
             } else {
-                ui.weak(format!("Всего {}", f.rows.len()));
+                ui.weak(crate::i18n::trs(format!("Всего {}", f.rows.len())));
             }
             if ui.button("↻").clicked() {
                 go = Some(f.root.clone())
@@ -677,10 +680,10 @@ impl Workspace {
         }
         let paths: Vec<_> = items.into_iter().map(|i| i.path.into()).collect();
         self.message = match self.bridge.as_ref().map(|b| b.drag(&paths)) {
-            Some(Ok(true)) => "Передано Проводнику Windows".into(),
-            Some(Ok(false)) => "Перетаскивание отменено".into(),
+            Some(Ok(true)) => crate::i18n::tr("Передано Проводнику Windows").into(),
+            Some(Ok(false)) => crate::i18n::tr("Перетаскивание отменено").into(),
             Some(Err(e)) => e.to_string(),
-            None => "OLE недоступен".into(),
+            None => crate::i18n::tr("OLE недоступен").into(),
         }
     }
     fn target(&self, pos: Pos2) -> (Id, Option<Item>) {
@@ -738,10 +741,10 @@ impl Workspace {
                         return;
                     }
                     let text = if desk {
-                        format!("Переместить · {}", d.items.len())
+                        crate::i18n::trs(format!("Переместить · {}", d.items.len()))
                     } else {
-                        folder.map_or("Нет назначения".into(), |f| {
-                            format!("Копировать в {}", f.name())
+                        folder.map_or(crate::i18n::tr("Нет назначения").into(), |f| {
+                            crate::i18n::trs(format!("Копировать в {}", f.name()))
                         })
                     };
                     let p =
@@ -783,10 +786,12 @@ impl Workspace {
                     Ok(items) => {
                         self.dialog = Some(Dialog::Confirm(Change::Copy(items, dest, false, false)))
                     }
-                    Err(e) => self.message = format!("Не удалось принять файлы · {e}"),
+                    Err(e) => {
+                        self.message = crate::i18n::trs(format!("Не удалось принять файлы · {e}"))
+                    }
                 }
             } else {
-                self.message = "Перетащите файлы в папку или на стол".into()
+                self.message = crate::i18n::tr("Перетащите файлы в папку или на стол").into()
             }
         }
     }
@@ -860,8 +865,10 @@ impl Workspace {
         ui.horizontal_wrapped(|ui| {
             if let Some(export) = &self.export {
                 let handle = ui.add(
-                    egui::Label::new(egui::RichText::new("↗ В Windows").color(MINT))
-                        .sense(Sense::drag()),
+                    egui::Label::new(
+                        egui::RichText::new(crate::i18n::tr("↗ В Windows")).color(MINT),
+                    )
+                    .sense(Sense::drag()),
                 );
                 if handle.drag_started()
                     && let Some(b) = &self.bridge
@@ -871,7 +878,9 @@ impl Workspace {
                 }
                 if ui
                     .small_button("×")
-                    .on_hover_text("Удалить временные копии после завершения переноса")
+                    .on_hover_text(crate::i18n::tr(
+                        "Удалить временные копии после завершения переноса",
+                    ))
                     .clicked()
                 {
                     self.export = None;
@@ -886,10 +895,10 @@ impl Workspace {
                             (i as f32 + done as f32 / size.max(1) as f32) / total as f32,
                         )
                         .desired_width(285.)
-                        .text(format!(
+                        .text(crate::i18n::trs(format!(
                             "{} / {total} · {done} / {size} Б",
                             (i + 1).min(total)
-                        )),
+                        ))),
                     );
                 } else {
                     ui.spinner();

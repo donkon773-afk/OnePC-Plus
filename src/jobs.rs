@@ -78,9 +78,9 @@ pub fn batch(
     let batches = split(&files, &weights);
     let mut report = String::new();
     for addr in skipped {
-        report.push_str(&format!(
+        report.push_str(&crate::i18n::trs(format!(
             "{addr} пропущен · батарея без сети или полноэкранная игра\n"
-        ));
+        )));
     }
     let mut hashes = vec![String::new(); files.len()];
     thread::scope(|scope| -> Result<()> {
@@ -88,7 +88,11 @@ pub fn batch(
         for (p, indices) in chosen.into_iter().zip(batches) {
             let node = &node;
             let files = &files;
-            report.push_str(&format!("{} · {} файлов\n", p.addr, indices.len()));
+            report.push_str(&crate::i18n::trs(format!(
+                "{} · {} файлов\n",
+                p.addr,
+                indices.len()
+            )));
             handles.push(scope.spawn(move || -> Result<Vec<(usize, String)>> {
                 let mut results = vec![];
                 for i in indices {
@@ -113,13 +117,13 @@ pub fn batch(
         Ok(())
     })?;
     let parallel = start.elapsed().as_secs_f64();
-    report.push_str(&format!("По сети {parallel:.4} с\n"));
+    report.push_str(&crate::i18n::trs(format!("По сети {parallel:.4} с\n")));
     if baseline {
         ensure!(hashes == reference, "Результаты различаются");
-        report.push_str(&format!(
+        report.push_str(&crate::i18n::trs(format!(
             "Локально последовательно {serial:.4} с · ускорение {:.3}× · совпадение\n",
             serial / parallel
-        ));
+        )));
     }
     for (h, f) in hashes.iter().zip(files) {
         report.push_str(&format!("{h}  {f}\n"));

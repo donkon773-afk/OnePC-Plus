@@ -193,7 +193,10 @@ impl Drop for Bridge {
 fn own_window() -> Result<()> {
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     let dir = tempfile::tempdir()?;
-    let files = vec![dir.path().join("данные 1.txt"), dir.path().join("папка")];
+    let files = vec![
+        dir.path().join(crate::i18n::tr("данные 1.txt")),
+        dir.path().join(crate::i18n::tr("папка")),
+    ];
     std::fs::write(&files[0], "test")?;
     std::fs::create_dir(&files[1])?;
     unsafe {

@@ -92,19 +92,19 @@ impl Viewer {
         }
     }
     pub fn title(&self, status: &str) {
-        let title: Vec<_> = format!(
+        let title: Vec<_> = crate::i18n::trs(format!(
             "OnePC · {status} · {}F11 весь экран · F12 выход{}\0",
             if self.hotkey {
-                "F8 сменить ПК · "
+                crate::i18n::tr("F8 сменить ПК · ")
             } else {
                 ""
             },
             if self.desktop {
-                " · F6 отправить текст · F7 получить · F9 Win · F10 Alt+Tab"
+                crate::i18n::tr(" · F6 отправить текст · F7 получить · F9 Win · F10 Alt+Tab")
             } else {
                 ""
             }
-        )
+        ))
         .encode_utf16()
         .collect();
         unsafe {

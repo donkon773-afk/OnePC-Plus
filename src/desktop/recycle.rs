@@ -151,15 +151,17 @@ pub(super) fn restore(path: &str) -> Result<()> {
         !p.try_exists()?,
         "Путь уже занят. Восстановление без замены невозможно"
     );
-    let parent = p.parent().context("Нет исходной папки")?;
+    let parent = p.parent().context(crate::i18n::tr("Нет исходной папки"))?;
     ensure!(parent.is_dir(), "Исходная папка недоступна");
-    let name = HSTRING::from(p.file_name().context("Нет имени")?);
+    let name = HSTRING::from(p.file_name().context(crate::i18n::tr("Нет имени"))?);
     let pidl = {
         let bin = BIN.lock().unwrap();
         bin.iter()
             .rev()
             .find(|e| e.original == p)
-            .context("Нет записи в этом сеансе. Проверьте корзину Windows на исходном ПК")?
+            .context(crate::i18n::tr(
+                "Нет записи в этом сеансе. Проверьте корзину Windows на исходном ПК",
+            ))?
             .pidl
             .clone()
     };
