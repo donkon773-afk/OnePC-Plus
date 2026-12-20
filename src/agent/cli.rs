@@ -38,7 +38,6 @@ use std::{
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Клиент, молчащий дольше, считается зависшим и снимается.
-const SILENCE: Duration = Duration::from_secs(10 * 60);
 pub(crate) const TOOL_OPEN: &str = "<onepc_tool>";
 pub(crate) const TOOL_CLOSE: &str = "</onepc_tool>";
 /// Собственные возможности Codex, которые выключаются: модель — только текст, действия — через OnePC.
@@ -350,11 +349,12 @@ fn run_streaming(
             stop_child(&mut child, job.as_ref());
             bail!("Остановлено пользователем");
         }
-        if heard.elapsed() > SILENCE {
+        let silence = crate::prefs::get().cli_silence();
+        if heard.elapsed() > silence {
             stop_child(&mut child, job.as_ref());
             bail!(
                 "Клиент не отвечает {} минут и остановлен",
-                SILENCE.as_secs() / 60
+                silence.as_secs() / 60
             );
         }
     }

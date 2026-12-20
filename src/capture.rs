@@ -34,13 +34,15 @@ pub struct Options {
 }
 impl Default for Options {
     fn default() -> Self {
+        // Defaults from the settings tab; plain defaults until prefs::load().
+        let p = crate::prefs::get();
         Self {
-            fps: 60,
+            fps: p.video_fps,
             game: false,
-            mbps: 20,
-            hardware: false,
+            mbps: p.video_mbps,
+            hardware: p.video_hardware,
             full: false,
-            print: false,
+            print: p.video_print,
         }
     }
 }

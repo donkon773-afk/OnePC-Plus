@@ -25,7 +25,6 @@ use std::{
     time::Duration,
 };
 
-const MAX_AGENT_STEPS: usize = 24;
 
 struct SessionInner {
     node: Arc<Node>,
@@ -243,7 +242,7 @@ fn run_loop_inner(
     let specs = tool_specs();
     let system_prompt = build_system_prompt(&inner.node);
 
-    for _step in 0..MAX_AGENT_STEPS {
+    for _step in 0..crate::prefs::get().agent_max_steps {
         if cancel.is_stopped() || inner.node.stopped() {
             let _ = inner
                 .node

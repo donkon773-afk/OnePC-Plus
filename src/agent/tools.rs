@@ -29,9 +29,6 @@ use std::{
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const MAX_READ_BYTES: usize = 2 * 1024 * 1024;
-const MAX_OUTPUT_BYTES: usize = 64 * 1024;
-const MAX_WEB_BYTES: usize = 256 * 1024;
 
 // --- Windows Job Object FFI для надёжного завершения дерева процессов по «Стоп» ---
 
@@ -776,7 +773,7 @@ fn search_single_file(
     let Ok(meta) = path.metadata() else {
         return;
     };
-    if meta.len() > MAX_READ_BYTES as u64 {
+    if meta.len() > crate::prefs::get().read_limit() as u64 {
         return;
     }
     let Ok(bytes) = fs::read(path) else {
@@ -807,7 +804,7 @@ fn drain_pipe(mut stream: impl Read + Send + 'static) -> mpsc::Receiver<String> 
             if n == 0 {
                 break;
             }
-            let keep = n.min(MAX_OUTPUT_BYTES.saturating_sub(data.len()));
+            let keep = n.min(crate::prefs::get().output_limit().saturating_sub(data.len()));
             data.extend_from_slice(&block[..keep]);
             truncated |= keep < n;
         }
@@ -1115,7 +1112,7 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
                 None => {
                     let p = checked(path)?;
                     let meta = p.metadata()?;
-                    ensure!(meta.len() <= MAX_READ_BYTES as u64, "Файл больше 2 МиБ");
+                    ensure!(meta.len() <= crate::prefs::get().read_limit() as u64, "Файл больше {} МиБ", crate::prefs::get().agent_read_limit_mib);
                     fs::read(p)?
                 }
                 Some(p) => {
@@ -1125,7 +1122,7 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
                     ctx.node
                         .call(p, Request::Read(path.to_string()), &tmp_str)?;
                     let meta = tmp_path.metadata()?;
-                    ensure!(meta.len() <= MAX_READ_BYTES as u64, "Файл больше 2 МиБ");
+                    ensure!(meta.len() <= crate::prefs::get().read_limit() as u64, "Файл больше {} МиБ", crate::prefs::get().agent_read_limit_mib);
                     fs::read(&tmp_path)?
                 }
             };
@@ -1557,7 +1554,7 @@ fn exec_web_fetch(ctx: &ToolContext<'_>, args: &Value) -> Result<ToolExecution> 
         connect_timeout_ms: 8_000,
         receive_timeout_ms: 20_000,
     };
-    let resp = send_bytes(&req, Some(ctx.cancel), MAX_WEB_BYTES)?;
+    let resp = send_bytes(&req, Some(ctx.cancel), crate::prefs::get().web_limit())?;
     let text = String::from_utf8_lossy(&resp.body);
     Ok(ToolExecution {
         ok: (200..400).contains(&resp.status),

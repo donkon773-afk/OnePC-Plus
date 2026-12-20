@@ -85,7 +85,7 @@ impl App {
                     let addr = if input.contains(':') {
                         input.parse()?
                     } else {
-                        Addr::new(input.parse()?, 45331)
+                        Addr::new(input.parse()?, crate::prefs::get().port)
                     };
                     n.manual(addr)?;
                     Ok(Event::Found)
