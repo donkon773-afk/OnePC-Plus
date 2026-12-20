@@ -9,7 +9,6 @@ use std::{
     thread,
 };
 
-const MAX_ATTACH: usize = 20 * 1024 * 1024;
 
 enum Item {
     User(String, Vec<String>),
@@ -280,7 +279,7 @@ impl AgentWindow {
         let r = (|| -> anyhow::Result<Attachment> {
             let meta = std::fs::metadata(path)?;
             anyhow::ensure!(meta.is_file(), "Не файл");
-            anyhow::ensure!(meta.len() as usize <= MAX_ATTACH, "Больше 20 МиБ");
+            anyhow::ensure!(meta.len() as usize <= crate::prefs::get().attach_limit(), "Больше {} МиБ", crate::prefs::get().attach_limit_mib);
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())

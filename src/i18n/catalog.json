@@ -8242,5 +8242,263 @@
 "kind": "plain",
 "en": "Address is outside the local subnet",
 "uk": "Адреса поза локальною підмережею"
+},
+{
+"ru": "Файл больше {} МиБ",
+"kind": "template",
+"en": "File is larger than {} MiB",
+"uk": "Файл більший за {} МіБ"
+},
+{
+"ru": "Больше {} МиБ",
+"kind": "template",
+"en": "Larger than {} MiB",
+"uk": "Більше за {} МіБ"
+},
+{
+"ru": "Настройки",
+"kind": "plain",
+"en": "Settings",
+"uk": "Налаштування"
+},
+{
+"ru": "Удалённый экран: значения по умолчанию",
+"kind": "plain",
+"en": "Remote screen: defaults",
+"uk": "Віддалений екран: типові значення"
+},
+{
+"ru": "Частота кадров",
+"kind": "plain",
+"en": "Frame rate",
+"uk": "Частота кадрів"
+},
+{
+"ru": "Битрейт",
+"kind": "plain",
+"en": "Bitrate",
+"uk": "Бітрейт"
+},
+{
+"ru": "Действует для новых окон просмотра. В открытом окне значения можно поменять на ходу.",
+"kind": "plain",
+"en": "Applies to new viewer windows. In an open window you can change the values on the fly.",
+"uk": "Діє для нових вікон перегляду. У відкритому вікні значення можна змінити на льоту."
+},
+{
+"ru": "Шагов на один запрос",
+"kind": "plain",
+"en": "Steps per request",
+"uk": "Кроків на один запит"
+},
+{
+"ru": "Сколько раз подряд агент может вызвать инструменты, прежде чем остановиться.",
+"kind": "plain",
+"en": "How many times in a row the agent may call tools before it stops.",
+"uk": "Скільки разів поспіль агент може викликати інструменти, перш ніж зупинитися."
+},
+{
+"ru": "Остановить молчащий CLI через",
+"kind": "plain",
+"en": "Stop a silent CLI after",
+"uk": "Зупинити CLI, що мовчить, через"
+},
+{
+"ru": "Claude Code, Codex или Mistral Vibe, которые ничего не выводят это время, останавливаются.",
+"kind": "plain",
+"en": "Claude Code, Codex or Mistral Vibe are stopped if they print nothing for this long.",
+"uk": "Claude Code, Codex або Mistral Vibe зупиняються, якщо нічого не виводять цей час."
+},
+{
+"ru": " мин",
+"kind": "plain",
+"en": " min",
+"uk": " хв"
+},
+{
+"ru": "Чтение файла агентом, не больше",
+"kind": "plain",
+"en": "Agent file read, at most",
+"uk": "Читання файлу агентом, не більше"
+},
+{
+"ru": " МиБ",
+"kind": "plain",
+"en": " MiB",
+"uk": " МіБ"
+},
+{
+"ru": "Вывод команды, не больше",
+"kind": "plain",
+"en": "Command output, at most",
+"uk": "Вивід команди, не більше"
+},
+{
+"ru": " КиБ",
+"kind": "plain",
+"en": " KiB",
+"uk": " КіБ"
+},
+{
+"ru": "Загрузка веб-страницы, не больше",
+"kind": "plain",
+"en": "Web page download, at most",
+"uk": "Завантаження вебсторінки, не більше"
+},
+{
+"ru": "Вложение в чат, не больше",
+"kind": "plain",
+"en": "Chat attachment, at most",
+"uk": "Вкладення в чат, не більше"
+},
+{
+"ru": "Доступ приложений нейросетей (MCP)",
+"kind": "plain",
+"en": "AI app access (MCP)",
+"uk": "Доступ застосунків нейромереж (MCP)"
+},
+{
+"ru": "Разрешает `onepc-plus.exe mcp` вызывать инструменты агента на этом и сопряжённых ПК.",
+"kind": "plain",
+"en": "Lets `onepc-plus.exe mcp` call agent tools on this PC and paired PCs.",
+"uk": "Дозволяє `onepc-plus.exe mcp` викликати інструменти агента на цьому та сполучених ПК."
+},
+{
+"ru": "Хранилище",
+"kind": "plain",
+"en": "Storage",
+"uk": "Сховище"
+},
+{
+"ru": "Кэш общих файлов, не больше",
+"kind": "plain",
+"en": "Shared file cache, at most",
+"uk": "Кеш спільних файлів, не більше"
+},
+{
+"ru": "Старые блоки вытесняются, когда кэш больше предела.",
+"kind": "plain",
+"en": "Old blocks are evicted when the cache exceeds the limit.",
+"uk": "Старі блоки витісняються, коли кеш перевищує межу."
+},
+{
+"ru": " ГиБ",
+"kind": "plain",
+"en": " GiB",
+"uk": " ГіБ"
+},
+{
+"ru": "Открыть папку профиля",
+"kind": "plain",
+"en": "Open profile folder",
+"uk": "Відкрити папку профілю"
+},
+{
+"ru": "Открыть файл настроек",
+"kind": "plain",
+"en": "Show settings file",
+"uk": "Показати файл налаштувань"
+},
+{
+"ru": "Профиль: {}",
+"kind": "template",
+"en": "Profile: {}",
+"uk": "Профіль: {}"
+},
+{
+"ru": "Вернуть значения по умолчанию",
+"kind": "plain",
+"en": "Restore defaults",
+"uk": "Відновити типові значення"
+},
+{
+"ru": "Ошибка",
+"kind": "plain",
+"en": "Error",
+"uk": "Помилка"
+},
+{
+"ru": "Изменения сохраняются сразу.",
+"kind": "plain",
+"en": "Changes are saved right away.",
+"uk": "Зміни зберігаються одразу."
+},
+{
+"ru": "Интерфейс",
+"kind": "plain",
+"en": "Interface",
+"uk": "Інтерфейс"
+},
+{
+"ru": "Язык",
+"kind": "plain",
+"en": "Language",
+"uk": "Мова"
+},
+{
+"ru": "Тема",
+"kind": "plain",
+"en": "Theme",
+"uk": "Тема"
+},
+{
+"ru": "Тёмная",
+"kind": "plain",
+"en": "Dark",
+"uk": "Темна"
+},
+{
+"ru": "Светлая",
+"kind": "plain",
+"en": "Light",
+"uk": "Світла"
+},
+{
+"ru": "Масштаб интерфейса",
+"kind": "plain",
+"en": "Interface scale",
+"uk": "Масштаб інтерфейсу"
+},
+{
+"ru": "Сеть",
+"kind": "plain",
+"en": "Network",
+"uk": "Мережа"
+},
+{
+"ru": "Порт узла (TCP и UDP)",
+"kind": "plain",
+"en": "Node port (TCP and UDP)",
+"uk": "Порт вузла (TCP і UDP)"
+},
+{
+"ru": "Для следующего запуска узла и для «Добавить по адресу». Тот же порт нужен на всех ПК, если вы не указываете его вручную.",
+"kind": "plain",
+"en": "For the next node start and for “Add by address”. All PCs need the same port unless you type it in.",
+"uk": "Для наступного запуску вузла і для «Додати за адресою». На всіх ПК потрібен той самий порт, якщо ви не вказуєте його вручну."
+},
+{
+"ru": "BlackFox Link на этом ПК",
+"kind": "plain",
+"en": "BlackFox Link on this PC",
+"uk": "BlackFox Link на цьому ПК"
+},
+{
+"ru": "Разрешить BlackFox Link на этом компьютере управлять OnePC через локальный API.",
+"kind": "plain",
+"en": "Allow BlackFox Link on this computer to control OnePC through the local API.",
+"uk": "Дозволити BlackFox Link на цьому комп'ютері керувати OnePC через локальний API."
+},
+{
+"ru": "разрешено",
+"kind": "plain",
+"en": "allowed",
+"uk": "дозволено"
+},
+{
+"ru": "Сохранено",
+"kind": "plain",
+"en": "Saved",
+"uk": "Збережено"
 }
 ]

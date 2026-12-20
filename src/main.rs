@@ -13,6 +13,8 @@ mod desktop;
 mod discovery;
 mod easy;
 mod i18n;
+mod prefs;
+mod settings;
 mod integration;
 mod integration_http;
 mod jobs;
@@ -113,6 +115,7 @@ struct App {
     tool_args: String,
     output: String,
     busy: bool,
+    settings_status: String,
 }
 impl App {
     fn new() -> Self {
@@ -125,7 +128,7 @@ impl App {
             desk: Default::default(),
             interfaces: interfaces(),
             bind: 0,
-            port: "45331".into(),
+            port: crate::prefs::get().port.to_string(),
             profile: "default".into(),
             node: None,
             restart: None,
@@ -154,6 +157,7 @@ impl App {
             tool_args: String::new(),
             output: String::new(),
             busy: false,
+            settings_status: String::new(),
         }
     }
     fn background(&mut self, work: impl FnOnce(Arc<Node>) -> Message + Send + 'static) {
@@ -692,6 +696,7 @@ impl App {
                         crate::i18n::tr("Нейросети"),
                         crate::i18n::tr("Журнал"),
                         crate::i18n::tr("Агент"),
+                        crate::i18n::tr("Настройки"),
                     ]
                     .iter()
                     .enumerate()
@@ -803,6 +808,7 @@ impl App {
             }
             4 => self.tasks(ui),
             5 => self.ai_ui.render(ui, n),
+            8 => settings::page(ui, n, &mut self.settings_status),
             _ => {
                 ui.heading(crate::i18n::tr("Журнал · время Unix"));
                 for line in n.events.lock().unwrap().iter() {
@@ -814,6 +820,7 @@ impl App {
 }
 fn main() -> eframe::Result {
     i18n::init();
+    prefs::load();
     // `onepc-plus.exe mcp` — stdio-сервер MCP для приложений нейросетей, без окна.
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         let code = match agent::mcp::serve_stdio() {
@@ -838,8 +845,7 @@ fn main() -> eframe::Result {
         "OnePC Plus",
         options,
         Box::new(|cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
-            cc.egui_ctx.set_zoom_factor(1.1);
+            settings::apply_look(&cc.egui_ctx);
             let mut app = App::new();
             restart::restore(&mut app)?;
             app.launch();

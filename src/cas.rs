@@ -14,8 +14,6 @@ use std::{
 };
 
 pub const CHUNK: usize = 4 * 1024 * 1024;
-/// Предел хранилища; старые блоки вытесняются по времени последнего использования.
-pub const QUOTA: u64 = 4 * 1024 * 1024 * 1024;
 /// Предел одного файла, передаваемого через хранилище (как у Inbox).
 pub const MAX_FILE: u64 = 64 * 1024 * 1024 * 1024;
 
@@ -105,7 +103,7 @@ impl Store {
             self.put(&hash, &buf[..n])?;
             chunks.push(hash);
         }
-        self.gc(QUOTA, &chunks)?;
+        self.gc(crate::prefs::get().cas_quota(), &chunks)?;
         Ok(Manifest { size, chunks })
     }
     /// Собирает файл по манифесту; файл назначения не должен существовать.

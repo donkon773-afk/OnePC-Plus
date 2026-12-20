@@ -107,6 +107,8 @@ pub struct Viewer {
     exe: String,
     options: Options,
     native: bool,
+    /// `native` taken from the settings on first show
+    native_set: bool,
     embedded: bool,
     tcp: bool,
     shortcut: Shortcut,
@@ -495,6 +497,10 @@ impl Viewer {
         });
     }
     pub fn ui(&mut self, ui: &mut Ui, n: &Arc<Node>, peers: &[Peer]) {
+        if !self.native_set {
+            self.native = crate::prefs::get().video_native;
+            self.native_set = true;
+        }
         if !self.peer.is_some_and(|p| peers.contains(&p)) {
             self.stop();
             self.peer = peers.first().copied()
