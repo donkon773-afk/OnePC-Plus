@@ -306,7 +306,7 @@ fn stream(
                     enc = None;
                     continue;
                 }
-                other?.context("Нет изображения")?
+                other?.context(crate::i18n::tr("Нет изображения"))?
             }
         };
         let start = if let Source::Window(_, s) = &src {

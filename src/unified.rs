@@ -205,11 +205,11 @@ impl Node {
             self.store_owner(owner.clone(), epoch)?;
         }
         if !ok {
-            self.audit(&format!(
+            self.audit(&crate::i18n::trs(format!(
                 "{} неверный пароль, попытка {}",
                 code(&owner.peer),
                 owner.failures
-            ))?;
+            )))?;
             owner.available()?;
             bail!("Неверный пароль")
         }
@@ -225,7 +225,10 @@ impl Node {
                 && self.grants.lock().unwrap().contains_key(&c.peer),
             "Включение отменено"
         );
-        self.audit(&format!("{} Единый компьютер включён", code(&c.peer)))?;
+        self.audit(&crate::i18n::trs(format!(
+            "{} Единый компьютер включён",
+            code(&c.peer)
+        )))?;
         *live = Some(Session {
             key: c.peer,
             banner,
@@ -274,7 +277,10 @@ impl Node {
                 },
                 epoch,
             )?;
-            self.audit(&format!("{} задан пароль пары", code(&key)))?;
+            self.audit(&crate::i18n::trs(format!(
+                "{} задан пароль пары",
+                code(&key)
+            )))?;
         }
         c.put(&Reply::Ready)?;
         ready(c)?;
@@ -349,7 +355,10 @@ impl Node {
                 },
                 epoch,
             )?;
-            self.audit(&format!("{} задан пароль пары", code(&p.key)))?;
+            self.audit(&crate::i18n::trs(format!(
+                "{} задан пароль пары",
+                code(&p.key)
+            )))?;
         }
         let banner = capture::Banner::show(true)?;
         c.put(&Reply::Ready)?;
@@ -368,17 +377,17 @@ impl Node {
                 let read = |c: &mut Channel| -> Result<()> {
                     if let Some(text) = c.get::<Option<String>>(100_000)? {
                         ensure!(text.len() <= 16384);
-                        self.audit(&format!(
+                        self.audit(&crate::i18n::trs(format!(
                             "{} получен текст, {} байт",
                             code(&c.peer),
                             text.len()
-                        ))?;
+                        )))?;
                         self.mode
                             .live
                             .lock()
                             .unwrap()
                             .as_mut()
-                            .context("Остановлено")?
+                            .context(crate::i18n::tr("Остановлено"))?
                             .incoming = Some(text);
                     }
                     Ok(())
@@ -388,7 +397,7 @@ impl Node {
                 }
                 let next = {
                     let mut live = self.mode.live.lock().unwrap();
-                    let s = live.as_mut().context("Остановлено")?;
+                    let s = live.as_mut().context(crate::i18n::tr("Остановлено"))?;
                     ensure!(s.banner.0.load(Ordering::Acquire), "Режим выключен");
                     s.outgoing.take()
                 };
@@ -402,10 +411,10 @@ impl Node {
         let result = run();
         self.mode.live.lock().unwrap().take();
         let reason = result.err().map(|e| e.to_string()).unwrap_or_default();
-        let _ = self.audit(&format!(
+        let _ = self.audit(&crate::i18n::trs(format!(
             "{} Единый компьютер выключен · {reason}",
             code(&c.peer)
-        ));
+        )));
     }
 }
 
@@ -421,39 +430,44 @@ impl App {
         if let Some(s) = live.as_mut() {
             if s.key == p.key {
                 ui.horizontal_wrapped(|ui| {
-                    ui.strong("Единый компьютер включён");
-                    if ui.button("Выключить режим").clicked() {
+                    ui.strong(crate::i18n::tr("Единый компьютер включён"));
+                    if ui.button(crate::i18n::tr("Выключить режим")).clicked() {
                         s.cancel();
                     }
                 });
-                ui.label(format!(
+                ui.label(crate::i18n::trs(format!(
                     "Папка приёма · {}",
                     n.profile.join("Inbox").display()
+                )));
+                ui.label(crate::i18n::tr(
+                    "Общий буфер текста · вставьте текст для отправки (до 16 КиБ)",
                 ));
-                ui.label("Общий буфер текста · вставьте текст для отправки (до 16 КиБ)");
                 ui.text_edit_multiline(&mut s.draft);
                 if ui
                     .add_enabled(
                         !s.draft.is_empty() && s.draft.len() <= 16384 && s.outgoing.is_none(),
-                        egui::Button::new("Отправить текст"),
+                        egui::Button::new(crate::i18n::tr("Отправить текст")),
                     )
                     .clicked()
                 {
-                    match n.audit(&format!(
+                    match n.audit(&crate::i18n::trs(format!(
                         "{} отправка текста, {} байт",
                         code(&p.key),
                         s.draft.len()
-                    )) {
+                    ))) {
                         Ok(()) => s.outgoing = Some(std::mem::take(&mut s.draft)),
                         Err(e) => self.status = e.to_string(),
                     }
                 }
                 if let Some(text) = &s.incoming {
-                    ui.label("Получено от второго ПК");
+                    ui.label(crate::i18n::tr("Получено от второго ПК"));
                     egui::ScrollArea::vertical().max_height(90.).show(ui, |ui| {
                         ui.monospace(text);
                     });
-                    if ui.button("Копировать в буфер Windows").clicked() {
+                    if ui
+                        .button(crate::i18n::tr("Копировать в буфер Windows"))
+                        .clicked()
+                    {
                         ui.ctx().copy_text(text.clone());
                     }
                 }
@@ -462,7 +476,7 @@ impl App {
         }
         drop(live);
         if self.mode_ui.selected != Some(p.key) {
-            if ui.button("Единый компьютер…").clicked() {
+            if ui.button(crate::i18n::tr("Единый компьютер…")).clicked() {
                 self.mode_ui = Panel {
                     selected: Some(p.key),
                     ..Default::default()
@@ -470,29 +484,32 @@ impl App {
             }
             return;
         }
-        ui.label("Без запросов доступны приём новых файлов в Inbox, создание папок, список окон и обмен текстом. Для запуска программ и других изменений нужно подтверждение.");
+        ui.label(crate::i18n::tr("Без запросов доступны приём новых файлов в Inbox, создание папок, список окон и обмен текстом. Для запуска программ и других изменений нужно подтверждение."));
         self.service_row(ui);
         let first = n.owner(p.key).is_none();
         ui.label(if first {
-            "Задайте пароль этой пары (от 10 символов)"
+            crate::i18n::tr("Задайте пароль этой пары (от 10 символов)")
         } else {
-            "Пароль этой пары"
+            crate::i18n::tr("Пароль этой пары")
         });
         ui.add(egui::TextEdit::singleline(&mut self.mode_ui.password).password(true));
         ui.label(if first {
-            "Повторите пароль"
+            crate::i18n::tr("Повторите пароль")
         } else {
-            "Для смены введите новый пароль, иначе оставьте поле пустым"
+            crate::i18n::tr("Для смены введите новый пароль, иначе оставьте поле пустым")
         });
         ui.add(egui::TextEdit::singleline(&mut self.mode_ui.new).password(true));
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(!self.busy, egui::Button::new("Включить режим"))
+                .add_enabled(
+                    !self.busy,
+                    egui::Button::new(crate::i18n::tr("Включить режим")),
+                )
                 .clicked()
             {
                 let panel = std::mem::take(&mut self.mode_ui);
                 if first && panel.password != panel.new {
-                    self.status = "Пароли не совпали".into();
+                    self.status = crate::i18n::tr("Пароли не совпали").into();
                 } else {
                     self.background(move |n| {
                         n.start_mode(p, panel.password, panel.new)?;
@@ -500,7 +517,7 @@ impl App {
                     });
                 }
             }
-            if ui.button("Отмена").clicked() {
+            if ui.button(crate::i18n::tr("Отмена")).clicked() {
                 self.mode_ui = Default::default();
             }
         });
@@ -513,14 +530,14 @@ impl App {
         let installed = crate::service::installed();
         ui.horizontal_wrapped(|ui| {
             ui.label(if installed {
-                "Служба OnePC Plus Node установлена: в режиме программы запускаются с правами администратора без окна UAC."
+                crate::i18n::tr("Служба OnePC Plus Node установлена: в режиме программы запускаются с правами администратора без окна UAC.")
             } else {
-                "Служба не установлена: программы в режиме запускаются с обычными правами."
+                crate::i18n::tr("Служба не установлена: программы в режиме запускаются с обычными правами.")
             });
             let (text, flag) = if installed {
-                ("Удалить службу", "--uninstall-service")
+                (crate::i18n::tr("Удалить службу"), "--uninstall-service")
             } else {
-                ("Установить службу (UAC)", "--install-service --autostart-ui")
+                (crate::i18n::tr("Установить службу (UAC)"), "--install-service --autostart-ui")
             };
             if ui.add_enabled(!self.busy, egui::Button::new(text)).clicked() {
                 self.background(move |_| {

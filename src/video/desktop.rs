@@ -76,7 +76,7 @@ impl Dup {
         let (_, a, out) = outputs()?
             .into_iter()
             .find(|o| &o.0 == m)
-            .context("Монитор изменился. Обновите список.")?;
+            .context(crate::i18n::tr("Монитор изменился. Обновите список."))?;
         ensure!(
             (1..=4096).contains(&m.width) && (1..=2160).contains(&m.height),
             "Размер вне 4096 × 2160"

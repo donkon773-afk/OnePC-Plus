@@ -40,7 +40,7 @@ pub enum ProviderKind {
 impl ProviderKind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::OpenAiCompat => "OpenAI-совместимый",
+            Self::OpenAiCompat => crate::i18n::tr("OpenAI-совместимый"),
             Self::OpenAi => "OpenAI",
             Self::Anthropic => "Anthropic",
             Self::Mistral => "Mistral",
@@ -320,9 +320,10 @@ fn load_store(profile_dir: &Path) -> Result<ProfileStore> {
     );
     private_acl(&path)?;
     let raw = std::fs::read(&path)?;
-    let plain = protect_with_entropy(raw, Some(DPAPI_ENTROPY), false)
-        .context("Не удалось расшифровать профили нейросетей (DPAPI)")?;
-    serde_json::from_slice(&plain).context("Повреждён файл профилей нейросетей")
+    let plain = protect_with_entropy(raw, Some(DPAPI_ENTROPY), false).context(crate::i18n::tr(
+        "Не удалось расшифровать профили нейросетей (DPAPI)",
+    ))?;
+    serde_json::from_slice(&plain).context(crate::i18n::tr("Повреждён файл профилей нейросетей"))
 }
 
 fn save_store(profile_dir: &Path, store: &ProfileStore) -> Result<()> {
@@ -333,10 +334,13 @@ fn save_store(profile_dir: &Path, store: &ProfileStore) -> Result<()> {
         "Файл профилей нейросетей не может быть ссылкой"
     );
     let plain = serde_json::to_vec(store)?;
-    let protected = protect_with_entropy(plain, Some(DPAPI_ENTROPY), true)
-        .context("Не удалось зашифровать профили нейросетей (DPAPI)")?;
+    let protected = protect_with_entropy(plain, Some(DPAPI_ENTROPY), true).context(
+        crate::i18n::tr("Не удалось зашифровать профили нейросетей (DPAPI)"),
+    )?;
     let mut tmp = tempfile::NamedTempFile::new_in(profile_dir)?;
-    private_acl(tmp.path()).context("Не удалось ограничить доступ к профилям нейросетей")?;
+    private_acl(tmp.path()).context(crate::i18n::tr(
+        "Не удалось ограничить доступ к профилям нейросетей",
+    ))?;
     tmp.write_all(&protected)?;
     tmp.as_file().sync_all()?;
     tmp.persist(&path)?;
@@ -375,7 +379,7 @@ pub(crate) fn load_profile(profile_dir: &Path, id: &str) -> Result<StoredProfile
         .profiles
         .into_iter()
         .find(|p| p.id == id)
-        .with_context(|| format!("Профиль нейросети {id:?} не найден"))
+        .with_context(|| crate::i18n::trs(format!("Профиль нейросети {id:?} не найден")))
 }
 
 /// Добавление профиля в 1–2 клика по шаблону: достаточно выбрать шаблон и ввести ключ или адрес.
@@ -387,8 +391,9 @@ pub fn create_from_template(
     model: Option<&str>,
     api_key: Option<&str>,
 ) -> Result<ProfileInfo> {
-    let tpl = find_template(template_id)
-        .with_context(|| format!("Неизвестный шаблон нейросети {template_id:?}"))?;
+    let tpl = find_template(template_id).with_context(|| {
+        crate::i18n::trs(format!("Неизвестный шаблон нейросети {template_id:?}"))
+    })?;
     // У CLI нет адреса: «адрес» — фиксированная метка программы.
     let final_url = if tpl.kind.is_cli() {
         tpl.default_base_url.to_string()
@@ -458,7 +463,7 @@ pub fn update(
         .profiles
         .iter_mut()
         .find(|p| p.id == id)
-        .with_context(|| format!("Профиль нейросети {id:?} не найден"))?;
+        .with_context(|| crate::i18n::trs(format!("Профиль нейросети {id:?} не найден")))?;
     if let Some(n) = name.map(str::trim).filter(|s| !s.is_empty()) {
         p.name = n.to_string();
     }
@@ -524,7 +529,7 @@ pub fn check(profile_dir: &Path, id: &str) -> CheckResult {
                 status: CheckStatus::Error,
                 model: None,
                 models: vec![],
-                message: format!("Ошибка: {e}"),
+                message: crate::i18n::trs(format!("Ошибка: {e}")),
             };
         }
     };
@@ -565,7 +570,7 @@ pub fn check_connection(
                 status: CheckStatus::Error,
                 model: None,
                 models: vec![],
-                message: clean_err(format!("Ошибка адреса: {e}")),
+                message: clean_err(crate::i18n::trs(format!("Ошибка адреса: {e}"))),
             };
         }
     };
@@ -618,7 +623,7 @@ pub fn check_connection(
                 status: CheckStatus::Error,
                 model: None,
                 models: vec![],
-                message: clean_err(format!("Ошибка подключения: {e:#}")),
+                message: clean_err(crate::i18n::trs(format!("Ошибка подключения: {e:#}"))),
             };
         }
     };
@@ -631,7 +636,11 @@ pub fn check_connection(
             status: CheckStatus::Error,
             model: None,
             models: vec![],
-            message: clean_err(format!("Ошибка HTTP {}: {}", resp.status, snippet.trim())),
+            message: clean_err(crate::i18n::trs(format!(
+                "Ошибка HTTP {}: {}",
+                resp.status,
+                snippet.trim()
+            ))),
         };
     }
 
@@ -676,8 +685,8 @@ pub fn check_connection(
     };
 
     let message = match &chosen {
-        Some(m) => format!("Подключено · модель {m}"),
-        None => "Подключено · модель не указана".to_string(),
+        Some(m) => crate::i18n::trs(format!("Подключено · модель {m}")),
+        None => crate::i18n::tr("Подключено · модель не указана").to_string(),
     };
 
     CheckResult {

@@ -68,7 +68,7 @@ impl Store {
         if path.is_file() {
             return touch(&path);
         }
-        let dir = path.parent().context("Нет папки блока")?;
+        let dir = path.parent().context(crate::i18n::tr("Нет папки блока"))?;
         fs::create_dir_all(dir)?;
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         tmp.write_all(data)?;
@@ -80,7 +80,7 @@ impl Store {
     }
     pub fn get(&self, hash: &str) -> Result<Vec<u8>> {
         let path = self.path(hash)?;
-        let data = fs::read(&path).context("Блока нет в хранилище")?;
+        let data = fs::read(&path).context(crate::i18n::tr("Блока нет в хранилище"))?;
         // Повреждённый блок не раздаём: удаляем, чтобы его перекачали.
         if format!("{:x}", Sha256::digest(&data)) != hash {
             let _ = fs::remove_file(&path);
@@ -120,7 +120,8 @@ impl Store {
         ensure!(missing.is_empty(), "Не хватает блоков: {}", missing.len());
         let p = checked(dst)?;
         ensure!(!p.try_exists()?, "Файл уже существует");
-        let mut out = tempfile::NamedTempFile::new_in(p.parent().context("Нет папки")?)?;
+        let mut out =
+            tempfile::NamedTempFile::new_in(p.parent().context(crate::i18n::tr("Нет папки"))?)?;
         let mut written = 0u64;
         for (i, h) in m.chunks.iter().enumerate() {
             let data = self.get(h)?;

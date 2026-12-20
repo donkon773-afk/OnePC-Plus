@@ -122,7 +122,9 @@ fn record(stop: Arc<AtomicBool>, ready: mpsc::Sender<Result<()>>) -> Result<Vec<
                 .context("MMDeviceEnumerator")?;
         let device = enumerator
             .GetDefaultAudioEndpoint(eCapture, eConsole)
-            .context("GetDefaultAudioEndpoint: микрофон по умолчанию не найден")?;
+            .context(crate::i18n::tr(
+                "GetDefaultAudioEndpoint: микрофон по умолчанию не найден",
+            ))?;
         let client: IAudioClient = device
             .Activate(CLSCTX_ALL, None)
             .context("Activate IAudioClient")?;
@@ -145,7 +147,9 @@ fn record(stop: Arc<AtomicBool>, ready: mpsc::Sender<Result<()>>) -> Result<Vec<
                 &format,
                 None,
             )
-            .context("IAudioClient::Initialize: 16 кГц моно PCM16 не принято устройством")?;
+            .context(crate::i18n::tr(
+                "IAudioClient::Initialize: 16 кГц моно PCM16 не принято устройством",
+            ))?;
         let capture: IAudioCaptureClient = client
             .GetService()
             .context("GetService IAudioCaptureClient")?;
@@ -292,8 +296,8 @@ pub fn transcribe(wav_bytes: &[u8], how: &Transcriber) -> Result<String> {
                 let snippet: String = String::from_utf8_lossy(&resp).chars().take(300).collect();
                 bail!("распознавание речи: HTTP {status}, ответ: {snippet}");
             }
-            let v: serde_json::Value =
-                serde_json::from_slice(&resp).context("распознавание речи: ответ не JSON")?;
+            let v: serde_json::Value = serde_json::from_slice(&resp)
+                .context(crate::i18n::tr("распознавание речи: ответ не JSON"))?;
             v.get("text")
                 .and_then(|t| t.as_str())
                 .map(str::to_string)
@@ -329,7 +333,10 @@ pub(crate) fn endpoint(base: &str) -> Result<Endpoint> {
     );
     let (host, port) = match authority.rsplit_once(':') {
         Some((h, p)) if !h.is_empty() && p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => {
-            (h.to_string(), p.parse::<u16>().context("порт")?)
+            (
+                h.to_string(),
+                p.parse::<u16>().context(crate::i18n::tr("порт"))?,
+            )
         }
         _ => (authority.to_string(), if tls { 443 } else { 80 }),
     };
@@ -406,8 +413,9 @@ fn http_post(
     let addr = (ep.host.as_str(), ep.port)
         .to_socket_addrs()?
         .next()
-        .context("не удалось разрешить адрес распознавания")?;
-    let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).context("подключение")?;
+        .context(crate::i18n::tr("не удалось разрешить адрес распознавания"))?;
+    let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)
+        .context(crate::i18n::tr("подключение"))?;
     let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
     let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
     let mut conn: Conn = if ep.tls {
@@ -440,7 +448,8 @@ fn http_post(
         .as_bytes(),
     );
     req.extend_from_slice(body);
-    conn.write_all(&req).context("отправка запроса")?;
+    conn.write_all(&req)
+        .context(crate::i18n::tr("отправка запроса"))?;
     let _ = conn.flush();
     read_response(&mut conn)
 }
@@ -457,7 +466,9 @@ fn read_response(conn: &mut Conn) -> Result<(u16, Vec<u8>)> {
             break p + 4;
         }
         ensure!(buf.len() <= 64 * 1024, "заголовки ответа слишком большие");
-        let n = conn.read(&mut chunk).context("чтение ответа")?;
+        let n = conn
+            .read(&mut chunk)
+            .context(crate::i18n::tr("чтение ответа"))?;
         if n == 0 {
             bail!("соединение закрыто до конца заголовков ответа");
         }
@@ -465,12 +476,12 @@ fn read_response(conn: &mut Conn) -> Result<(u16, Vec<u8>)> {
     };
     let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
     let mut lines = head.split("\r\n");
-    let status_line = lines.next().context("пустой ответ")?;
+    let status_line = lines.next().context(crate::i18n::tr("пустой ответ"))?;
     let status: u16 = status_line
         .split_whitespace()
         .nth(1)
         .and_then(|s| s.parse().ok())
-        .context("в строке статуса нет кода")?;
+        .context(crate::i18n::tr("в строке статуса нет кода"))?;
     let mut headers: HashMap<String, String> = HashMap::new();
     for line in lines {
         if let Some((k, v)) = line.split_once(':') {
@@ -490,7 +501,9 @@ fn read_response(conn: &mut Conn) -> Result<(u16, Vec<u8>)> {
     {
         while body.len() < cl {
             ensure!(body.len() <= MAX_RESPONSE_BYTES, "ответ слишком большой");
-            let n = conn.read(&mut chunk).context("чтение тела ответа")?;
+            let n = conn
+                .read(&mut chunk)
+                .context(crate::i18n::tr("чтение тела ответа"))?;
             if n == 0 {
                 break;
             }
@@ -500,7 +513,9 @@ fn read_response(conn: &mut Conn) -> Result<(u16, Vec<u8>)> {
     } else {
         loop {
             ensure!(body.len() <= MAX_RESPONSE_BYTES, "ответ слишком большой");
-            let n = conn.read(&mut chunk).context("чтение тела ответа")?;
+            let n = conn
+                .read(&mut chunk)
+                .context(crate::i18n::tr("чтение тела ответа"))?;
             if n == 0 {
                 break;
             }
@@ -521,7 +536,9 @@ fn dechunk(conn: &mut Conn, body: &mut Vec<u8>) -> Result<Vec<u8>> {
             if let Some(p) = find_subslice(&body[pos..], b"\r\n") {
                 break pos + p;
             }
-            let n = conn.read(&mut chunk).context("чтение chunked-ответа")?;
+            let n = conn
+                .read(&mut chunk)
+                .context(crate::i18n::tr("чтение chunked-ответа"))?;
             if n == 0 {
                 bail!("chunked-ответ оборван на строке размера");
             }
@@ -529,14 +546,17 @@ fn dechunk(conn: &mut Conn, body: &mut Vec<u8>) -> Result<Vec<u8>> {
         };
         let size_str = String::from_utf8_lossy(&body[pos..size_end]).to_string();
         let size_str = size_str.split(';').next().unwrap_or("").trim();
-        let size = usize::from_str_radix(size_str, 16).context("неверный размер chunk")?;
+        let size = usize::from_str_radix(size_str, 16)
+            .context(crate::i18n::tr("неверный размер chunk"))?;
         pos = size_end + 2;
         if size == 0 {
             break;
         }
         while body.len() < pos + size + 2 {
             ensure!(body.len() <= MAX_RESPONSE_BYTES, "ответ слишком большой");
-            let n = conn.read(&mut chunk).context("чтение chunked-ответа")?;
+            let n = conn
+                .read(&mut chunk)
+                .context(crate::i18n::tr("чтение chunked-ответа"))?;
             if n == 0 {
                 bail!("chunked-ответ оборван внутри chunk");
             }

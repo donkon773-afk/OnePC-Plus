@@ -16,12 +16,12 @@ fn network_status(n: &Arc<Node>) {
                     .lines()
                     .any(|s| s.trim() == "0")
                 {
-                    msg.push_str("\nWindows обнаружила сеть «Общедоступная». Только для своей доверенной сети выберите Параметры → Сеть и Интернет → Wi-Fi или Ethernet → свойства подключения → «Частная».");
+                    msg.push_str(crate::i18n::tr("\nWindows обнаружила сеть «Общедоступная». Только для своей доверенной сети выберите Параметры → Сеть и Интернет → Wi-Fi или Ethernet → свойства подключения → «Частная»."));
                 }
             }
-            _ => msg.push_str(
+            _ => msg.push_str(crate::i18n::tr(
                 "\nПрофиль сети проверить не удалось. Проверьте свойства подключения Windows.",
-            ),
+            )),
         }
     });
 }
@@ -64,17 +64,20 @@ impl App {
                     })
                     .collect();
                 self.node = Some(n);
-                self.status = "Узел запущен · поиск устройств включён".into();
+                self.status = crate::i18n::tr("Узел запущен · поиск устройств включён").into();
             }
-            Err(e) => self.status = format!("Не удалось запустить узел · {e:#}"),
+            Err(e) => self.status = crate::i18n::trs(format!("Не удалось запустить узел · {e:#}")),
         }
     }
     pub(super) fn advanced(&mut self, ui: &mut Ui) {
-        ui.heading("Дополнительно");
+        ui.heading(crate::i18n::tr("Дополнительно"));
         if self.node.is_some() {
-            field(ui, "IPv4 или IPv4:порт", &mut self.addr);
+            field(ui, crate::i18n::tr("IPv4 или IPv4:порт"), &mut self.addr);
             if ui
-                .add_enabled(!self.busy, egui::Button::new("Добавить по адресу"))
+                .add_enabled(
+                    !self.busy,
+                    egui::Button::new(crate::i18n::tr("Добавить по адресу")),
+                )
                 .clicked()
             {
                 let input = self.addr.trim().to_string();
@@ -90,17 +93,24 @@ impl App {
             }
             ui.separator();
         }
-        ui.radio_value(&mut self.bind, 0, "Все частные IPv4 (автоматически)");
+        ui.radio_value(
+            &mut self.bind,
+            0,
+            crate::i18n::tr("Все частные IPv4 (автоматически)"),
+        );
         for (i, (ip, prefix)) in self.interfaces.iter().enumerate() {
             ui.radio_value(&mut self.bind, i + 1, format!("{ip}/{prefix}"));
         }
-        field(ui, "Порт TCP и UDP", &mut self.port);
-        field(ui, "Профиль", &mut self.profile);
+        field(ui, crate::i18n::tr("Порт TCP и UDP"), &mut self.port);
+        field(ui, crate::i18n::tr("Профиль"), &mut self.profile);
         if self.node.is_some() {
-            ui.label("Смена настроек остановит узел. Автоматический выбор восстановится при следующем запуске программы.");
+            ui.label(crate::i18n::tr("Смена настроек остановит узел. Автоматический выбор восстановится при следующем запуске программы."));
         }
         if ui
-            .add_enabled(!self.busy, egui::Button::new("Применить и запустить узел"))
+            .add_enabled(
+                !self.busy,
+                egui::Button::new(crate::i18n::tr("Применить и запустить узел")),
+            )
             .clicked()
         {
             if let Some(old) = self.node.take() {
@@ -112,11 +122,12 @@ impl App {
             self.clear_selection();
             self.confirm = None;
             self.desk = Default::default();
-            self.status = "Нажмите «Применить и запустить узел» после остановки".into();
+            self.status =
+                crate::i18n::tr("Нажмите «Применить и запустить узел» после остановки").into();
             if self.restart.is_none() {
                 self.launch();
             } else {
-                self.status = "Перезапуск узла…".into();
+                self.status = crate::i18n::tr("Перезапуск узла…").into();
             }
         }
     }
@@ -125,24 +136,24 @@ impl App {
         self.background(move |n| Ok(Event::Pair(p, n.pair(p, name)?)));
     }
     pub(super) fn links(&mut self, ui: &mut Ui, n: &Node) {
-        ui.heading("Устройства в локальной сети");
+        ui.heading(crate::i18n::tr("Устройства в локальной сети"));
         let ips =
             n.id.nets
                 .iter()
                 .map(|(ip, _)| format!("{ip}:{}", n.id.addr.port()))
                 .collect::<Vec<_>>()
                 .join(", ");
-        ui.label(format!(
+        ui.label(crate::i18n::trs(format!(
             "Этот ПК · {} · {} · {ips}",
             n.name,
             release::VERSION
-        ));
+        )));
         ui.horizontal_wrapped(|ui| {
             let mut allow_self = n.allow_link_self();
             if ui
                 .checkbox(
                     &mut allow_self,
-                    "Разрешить BlackFox Link использовать этот ПК для нейросетей",
+                    crate::i18n::tr("Разрешить BlackFox Link использовать этот ПК для нейросетей"),
                 )
                 .changed()
                 && let Err(e) = n.set_allow_link_self(allow_self)
@@ -151,17 +162,21 @@ impl App {
             }
             let api_port = n.integration.port();
             if api_port > 0 {
-                ui.small(format!("API интеграции: 127.0.0.1:{api_port}"));
+                ui.small(crate::i18n::trs(format!(
+                    "API интеграции: 127.0.0.1:{api_port}"
+                )));
             }
         });
         ui.horizontal_wrapped(|ui| {
             let mut auto = n.updates.auto.load(std::sync::atomic::Ordering::Relaxed);
-            if ui.checkbox(&mut auto, "Обновлять автоматически").changed()
+            if ui
+                .checkbox(&mut auto, crate::i18n::tr("Обновлять автоматически"))
+                .changed()
                 && let Err(e) = n.set_auto(auto)
             {
                 self.status = e.to_string()
             }
-            if ui.button("Обновить сейчас").clicked() {
+            if ui.button(crate::i18n::tr("Обновить сейчас")).clicked() {
                 n.updates.request()
             }
             ui.label(n.updates.status.lock().unwrap().as_str());
@@ -169,11 +184,13 @@ impl App {
         if release::PUBLIC.is_empty() {
             ui.colored_label(
                 Color32::YELLOW,
-                "Нет ключа выпуска. Для обновлений соберите программу с release.pub.",
+                crate::i18n::tr(
+                    "Нет ключа выпуска. Для обновлений соберите программу с release.pub.",
+                ),
             );
         }
         if n.id.addr.ip().is_loopback() {
-            ui.colored_label(Color32::YELLOW,"Доступен только этот ПК. Проверьте подключение к локальной сети и перезапустите узел.");
+            ui.colored_label(Color32::YELLOW,crate::i18n::tr("Доступен только этот ПК. Проверьте подключение к локальной сети и перезапустите узел."));
         }
         let warning = n.network.lock().unwrap().clone();
         if !warning.is_empty() {
@@ -188,7 +205,7 @@ impl App {
         if let Some(p) = self.waiting
             && !rows.iter().any(|r| r.0.key == p.key)
         {
-            rows.push((p, "Запрос отправлен".to_owned(), false));
+            rows.push((p, crate::i18n::tr("Запрос отправлен").to_owned(), false));
         }
         for d in outgoing.iter().chain(&incoming) {
             if !rows.iter().any(|(p, _, _)| p.key == d.peer.key) {
@@ -196,7 +213,9 @@ impl App {
             }
         }
         if rows.is_empty() {
-            ui.label("Идёт поиск… Откройте OnePC Plus на втором компьютере.");
+            ui.label(crate::i18n::tr(
+                "Идёт поиск… Откройте OnePC Plus на втором компьютере.",
+            ));
         }
         for (p, name, seen) in rows {
             let grant = incoming.iter().find(|d| d.peer.key == p.key);
@@ -206,15 +225,15 @@ impl App {
             let receiving = grant.is_some() && n.receiving(p.key);
             let changed = n.changed(p, &name);
             let status = if waiting {
-                "ждёт подтверждения"
+                crate::i18n::tr("ждёт подтверждения")
             } else if online {
-                "подключено"
+                crate::i18n::tr("подключено")
             } else if receiving {
-                "подключено · входящее"
+                crate::i18n::tr("подключено · входящее")
             } else if seen {
-                "можно подключить"
+                crate::i18n::tr("можно подключить")
             } else {
-                "нет связи"
+                crate::i18n::tr("нет связи")
             };
             ui.separator();
             ui.push_id(p.key, |ui| {
@@ -226,21 +245,21 @@ impl App {
                         .and_then(|d| d.version.clone())
                         .or_else(|| n.updates.version(p.key));
                     ui.label(version.as_deref().unwrap_or(if seen {
-                        "Обновите вручную"
+                        crate::i18n::tr("Обновите вручную")
                     } else {
-                        "Версия неизвестна"
+                        crate::i18n::tr("Версия неизвестна")
                     }));
                     ui.monospace(p.addr.to_string());
                     ui.label(status);
                     if changed {
-                        ui.colored_label(Color32::YELLOW, "Ключ устройства изменился");
+                        ui.colored_label(Color32::YELLOW, crate::i18n::tr("Ключ устройства изменился"));
                     }
                 });
                 if let Some(d) = grant {
-                    ui.label(format!("Доступ к этому ПК · {}", level(d.access)));
+                    ui.label(crate::i18n::trs(format!("Доступ к этому ПК · {}", level(d.access))));
                 }
                 if let Some(d) = outgoing.iter().find(|d| d.peer.key == p.key) {
-                    ui.label(format!("Доступ к удалённому ПК · {}", level(d.access)));
+                    ui.label(crate::i18n::trs(format!("Доступ к удалённому ПК · {}", level(d.access))));
                 }
                 if let Some(d) = grant
                     && d.access != Access::Monitor
@@ -249,9 +268,9 @@ impl App {
                     if ui
                         .checkbox(
                             &mut trusted,
-                            "Доверенная пара: агент с этого ПК работает здесь без подтверждений",
+                            crate::i18n::tr("Доверенная пара: агент с этого ПК работает здесь без подтверждений"),
                         )
-                        .on_hover_text("Команды и правки файлов агента, запущенного на том ПК, выполняются на этом без вопросов владельцу. Запреты (антивирус, брандмауэр, UAC) действуют всегда. Включайте только для своего ПК.")
+                        .on_hover_text(crate::i18n::tr("Команды и правки файлов агента, запущенного на том ПК, выполняются на этом без вопросов владельцу. Запреты (антивирус, брандмауэр, UAC) действуют всегда. Включайте только для своего ПК."))
                         .changed()
                         && let Err(e) = n.set_agent_trusted(p.key, trusted)
                     {
@@ -264,7 +283,7 @@ impl App {
                         if ui
                             .checkbox(
                                 &mut allow_peer,
-                                "Разрешить BlackFox Link использовать устройство для нейросетей",
+                                crate::i18n::tr("Разрешить BlackFox Link использовать устройство для нейросетей"),
                             )
                             .changed()
                             && let Err(e) = n.set_allow_link_peer(p.key, allow_peer)
@@ -279,26 +298,26 @@ impl App {
                             .get(&p.key)
                             .and_then(|r| r.link.clone());
                         if allow_peer && !remote_link.as_ref().is_some_and(|l| l.allow_link) {
-                            ui.small("Включите также на удалённом ПК");
+                            ui.small(crate::i18n::tr("Включите также на удалённом ПК"));
                         } else if let Some(l) = remote_link
                             && l.agent_running
                         {
                             ui.colored_label(
                                 Color32::LIGHT_GREEN,
-                                format!(
+                                crate::i18n::trs(format!(
                                     "Агент Link активен ({})",
                                     l.link_version.as_deref().unwrap_or("OK")
-                                ),
+                                )),
                             );
                         }
                     });
                     if let Some(w) = n.integration.active_workload(p.key) {
                         ui.colored_label(
                             Color32::from_rgb(255, 200, 90),
-                            format!(
+                            crate::i18n::trs(format!(
                                 "● BlackFox Link нагружает устройство: {} · {} {}",
                                 w.engine, w.model_label, w.layers
-                            ),
+                            )),
                         );
                     }
                 }
@@ -306,13 +325,13 @@ impl App {
                     self.mode_panel(ui, n, p);
                 } else if grant.is_some() || outgoing.iter().any(|d| d.peer.key == p.key) {
                     ui.small(
-                        "Для единого компьютера подключитесь в обе стороны с полным доступом.",
+                        crate::i18n::tr("Для единого компьютера подключитесь в обе стороны с полным доступом."),
                     );
                 }
                 ui.horizontal_wrapped(|ui| {
                     if !online
                         && ui
-                            .add_enabled(!self.busy, egui::Button::new("Подключить"))
+                            .add_enabled(!self.busy, egui::Button::new(crate::i18n::tr("Подключить")))
                             .clicked()
                     {
                         if changed {
@@ -322,10 +341,10 @@ impl App {
                         }
                     }
                     if (grant.is_some() || outgoing.iter().any(|d| d.peer.key == p.key))
-                        && ui.button("Забыть устройство").clicked()
+                        && ui.button(crate::i18n::tr("Забыть устройство")).clicked()
                     {
                         self.status = match n.forget(p.key) {
-                            Ok(()) => "Устройство забыто. Локальные разрешения отозваны.".into(),
+                            Ok(()) => crate::i18n::tr("Устройство забыто. Локальные разрешения отозваны.").into(),
                             Err(e) => format!("{e:#}"),
                         };
                         self.remotes.retain(|r| r.peer.key != p.key);
@@ -339,21 +358,23 @@ impl App {
             && n.prompts.lock().unwrap().is_empty()
         {
             egui::Modal::new("changed".into()).show(ui.ctx(),|ui|{
- ui.heading("Изменился ключ устройства");
- ui.label(format!("{name} ({}) · Подтвердите замену только после проверки второго ПК. Старую запись можно забыть отдельно.",p.addr));
- if ui.button("Отмена").clicked(){self.confirm=None;}
- if ui.button("Подключить с новым ключом").clicked(){self.confirm=None;self.connect_device(p,name);}
+ ui.heading(crate::i18n::tr("Изменился ключ устройства"));
+ ui.label(crate::i18n::trs(format!("{name} ({}) · Подтвердите замену только после проверки второго ПК. Старую запись можно забыть отдельно.",p.addr)));
+ if ui.button(crate::i18n::tr("Отмена")).clicked(){self.confirm=None;}
+ if ui.button(crate::i18n::tr("Подключить с новым ключом")).clicked(){self.confirm=None;self.connect_device(p,name);}
  });
         }
         ui.separator();
-        ui.label(format!("Если устройств нет или подключение не проходит, разрешите OnePC Plus на обоих ПК в брандмауэре Windows только для частных сетей (входящие TCP и UDP, порт {}). При блокировке поиска добавьте адрес вручную.",n.id.addr.port()));
-        ui.collapsing("Дополнительно", |ui| self.advanced(ui));
+        ui.label(crate::i18n::trs(format!("Если устройств нет или подключение не проходит, разрешите OnePC Plus на обоих ПК в брандмауэре Windows только для частных сетей (входящие TCP и UDP, порт {}). При блокировке поиска добавьте адрес вручную.",n.id.addr.port())));
+        ui.collapsing(crate::i18n::tr("Дополнительно"), |ui| {
+            self.advanced(ui)
+        });
     }
 }
 fn level(a: Access) -> &'static str {
     match a {
-        Access::Monitor => "мониторинг",
-        Access::Full => "полный",
-        Access::Control => "полный + управление окнами",
+        Access::Monitor => crate::i18n::tr("мониторинг"),
+        Access::Full => crate::i18n::tr("полный"),
+        Access::Control => crate::i18n::tr("полный + управление окнами"),
     }
 }

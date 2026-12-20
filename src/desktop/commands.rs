@@ -36,7 +36,7 @@ impl Workspace {
     }
     pub fn open(&mut self, env: &Env<'_>, id: Id, i: Item, wanted: Option<Target>) {
         if !env.hosts.iter().any(|h| h.id == i.host) {
-            self.message = "Машина недоступна".into();
+            self.message = crate::i18n::tr("Машина недоступна").into();
             return;
         }
         if i.path.to_lowercase().ends_with(".lnk") && !i.dir {
@@ -82,7 +82,7 @@ impl Workspace {
                 })));
                 return;
             }
-            self.message = "На выбранном ПК программа не найдена в «Пуске»".into();
+            self.message = crate::i18n::tr("На выбранном ПК программа не найдена в «Пуске»").into();
             return;
         }
         if let Some(host) = wanted
@@ -96,7 +96,7 @@ impl Workspace {
                     true,
                 )))
             } else {
-                self.message = "Нет доступа к рабочему столу назначения".into()
+                self.message = crate::i18n::tr("Нет доступа к рабочему столу назначения").into()
             }
         } else {
             self.dialog = Some(Dialog::Confirm(Change::Open(i)))
@@ -108,9 +108,9 @@ impl Workspace {
             self.message = format!(
                 "{} · {}",
                 if cut {
-                    "Вырезано"
+                    crate::i18n::tr("Вырезано")
                 } else {
-                    "В буфере"
+                    crate::i18n::tr("В буфере")
                 },
                 self.selection.items.len()
             );
@@ -127,7 +127,7 @@ impl Workspace {
                 false,
             )))
         } else {
-            self.message = "Выберите папку и скопируйте файлы".into()
+            self.message = crate::i18n::tr("Выберите папку и скопируйте файлы").into()
         }
     }
     fn rename(&mut self) {
@@ -150,7 +150,7 @@ impl Workspace {
                 self.dirty = true
             }
             Some(Undo::Files(c)) => self.dialog = Some(Dialog::Confirm(c)),
-            None => self.message = "Нечего отменять".into(),
+            None => self.message = crate::i18n::tr("Нечего отменять").into(),
         }
     }
     pub fn shortcuts(&mut self, env: &Env<'_>) {
@@ -229,55 +229,68 @@ impl Workspace {
                     ui.set_min_width(218.);
                     let folder = self.folder(id);
                     if let Some(i) = item.clone() {
-                        if ui.button("Открыть     Enter").clicked() {
+                        if ui.button(crate::i18n::tr("Открыть     Enter")).clicked() {
                             self.open(env, id, i.clone(), None)
                         }
                         if i.name().to_lowercase().ends_with(".exe")
-                            && ui.button("Открыть на исходном ПК").clicked()
+                            && ui
+                                .button(crate::i18n::tr("Открыть на исходном ПК"))
+                                .clicked()
                         {
                             self.open(env, id, i.clone(), Some(i.host))
                         }
-                        if i.dir && ui.button("В новом окне").clicked() {
+                        if i.dir && ui.button(crate::i18n::tr("В новом окне")).clicked() {
                             self.explorer(env.node, i.clone())
                         }
                         submenu |= ui
-                            .menu_button("Открыть на другой машине", |ui| {
-                                for h in env.hosts.iter().filter(|h| h.id != i.host) {
-                                    if ui.button(&h.label).clicked() {
-                                        self.open(env, id, i.clone(), Some(h.id));
-                                        close = true;
-                                        ui.close_menu()
+                            .menu_button(
+                                crate::i18n::tr("Открыть на другой машине"),
+                                |ui| {
+                                    for h in env.hosts.iter().filter(|h| h.id != i.host) {
+                                        if ui.button(&h.label).clicked() {
+                                            self.open(env, id, i.clone(), Some(h.id));
+                                            close = true;
+                                            ui.close_menu()
+                                        }
                                     }
-                                }
-                                if env.hosts.len() == 1 {
-                                    ui.label("Другие ПК недоступны");
-                                }
-                            })
+                                    if env.hosts.len() == 1 {
+                                        ui.label(crate::i18n::tr("Другие ПК недоступны"));
+                                    }
+                                },
+                            )
                             .inner
                             .is_some();
                         ui.separator();
-                        if ui.button("Копировать     Ctrl+C").clicked() {
+                        if ui
+                            .button(crate::i18n::tr("Копировать     Ctrl+C"))
+                            .clicked()
+                        {
                             self.clip(false)
                         }
-                        if ui.button("Вырезать          Ctrl+X").clicked() {
+                        if ui
+                            .button(crate::i18n::tr("Вырезать          Ctrl+X"))
+                            .clicked()
+                        {
                             self.clip(true)
                         }
-                        if ui.button("В Проводник Windows…").clicked() {
+                        if ui.button(crate::i18n::tr("В Проводник Windows…")).clicked()
+                        {
                             self.dialog = Some(Dialog::Confirm(Change::Export(
                                 self.selection.items.clone(),
                             )))
                         }
-                        if ui.button("Переименовать     F2").clicked() {
+                        if ui.button(crate::i18n::tr("Переименовать     F2")).clicked()
+                        {
                             self.rename()
                         }
-                        if ui.button("В корзину     Delete").clicked() {
+                        if ui.button(crate::i18n::tr("В корзину     Delete")).clicked() {
                             self.recycle()
                         }
-                        if ui.button("Свойства").clicked() {
+                        if ui.button(crate::i18n::tr("Свойства")).clicked() {
                             self.inspect(env.node, id, i.clone(), false, None)
                         }
                         if let Some(root) = self.roots.get(&i.host)
-                            && ui.button("Ярлык на столе").clicked()
+                            && ui.button(crate::i18n::tr("Ярлык на столе")).clicked()
                         {
                             self.dialog = Some(Dialog::Name(
                                 root.clone(),
@@ -287,7 +300,7 @@ impl Workspace {
                             self.focus_edit = true;
                         }
                     } else if id == 0 {
-                        ui.label("Личный стол для вставки");
+                        ui.label(crate::i18n::tr("Личный стол для вставки"));
                         for h in env.hosts {
                             if ui
                                 .selectable_value(&mut self.default_host, h.id, &h.label)
@@ -298,13 +311,16 @@ impl Workspace {
                         }
                         ui.separator();
                         let mut free = self.layout.free;
-                        if ui.checkbox(&mut free, "Свободная раскладка").changed()
+                        if ui
+                            .checkbox(&mut free, crate::i18n::tr("Свободная раскладка"))
+                            .changed()
                         {
                             self.remember(Undo::Layout(self.layout.clone()));
                             self.layout.free = free;
                             self.dirty = true
                         }
-                        if ui.button("Упорядочить по имени").clicked() {
+                        if ui.button(crate::i18n::tr("Упорядочить по имени")).clicked()
+                        {
                             self.remember(Undo::Layout(self.layout.clone()));
                             let mut items = self.items(env, 0);
                             items.sort_by_key(|a| a.name().to_lowercase());
@@ -314,7 +330,7 @@ impl Workspace {
                             self.layout.arrange(&items, self.desktop_width, &[]);
                             self.dirty = true;
                         }
-                        if ui.button("Обои…").clicked() {
+                        if ui.button(crate::i18n::tr("Обои…")).clicked() {
                             self.dialog = Some(Dialog::Wallpaper(self.layout.wallpaper.clone()));
                             self.focus_edit = true
                         }
@@ -323,19 +339,21 @@ impl Workspace {
                     if let Some(dest) = dest {
                         ui.separator();
                         submenu |= ui
-                            .menu_button("Создать", |ui| {
-                                if ui.button("Папку").clicked() {
-                                    self.dialog =
-                                        Some(Dialog::NewFolder(dest.clone(), "Новая папка".into()));
+                            .menu_button(crate::i18n::tr("Создать"), |ui| {
+                                if ui.button(crate::i18n::tr("Папку")).clicked() {
+                                    self.dialog = Some(Dialog::NewFolder(
+                                        dest.clone(),
+                                        crate::i18n::tr("Новая папка").into(),
+                                    ));
                                     close = true;
                                     self.focus_edit = true;
                                     ui.close_menu()
                                 }
-                                if ui.button("Ярлык").clicked() {
+                                if ui.button(crate::i18n::tr("Ярлык")).clicked() {
                                     self.dialog = Some(Dialog::Name(
                                         dest.clone(),
                                         Some(String::new()),
-                                        "Ярлык".into(),
+                                        crate::i18n::tr("Ярлык").into(),
                                     ));
                                     close = true;
                                     self.focus_edit = true;
@@ -347,17 +365,17 @@ impl Workspace {
                         if ui
                             .add_enabled(
                                 self.clipboard.is_some(),
-                                egui::Button::new("Вставить     Ctrl+V"),
+                                egui::Button::new(crate::i18n::tr("Вставить     Ctrl+V")),
                             )
                             .clicked()
                         {
                             self.paste(Some(dest))
                         }
                     }
-                    if ui.button("Отменить     Ctrl+Z").clicked() {
+                    if ui.button(crate::i18n::tr("Отменить     Ctrl+Z")).clicked() {
                         self.undo()
                     }
-                    if ui.button("Обновить     F5").clicked() {
+                    if ui.button(crate::i18n::tr("Обновить     F5")).clicked() {
                         self.refresh = true
                     }
                 });
@@ -388,7 +406,7 @@ impl Workspace {
                 }
             };
             let submit = |ui: &mut Ui| {
-                ui.button("Продолжить").clicked() || ui.input(|i| i.key_pressed(Key::Enter))
+                ui.button(crate::i18n::tr("Продолжить")).clicked() || ui.input(|i| i.key_pressed(Key::Enter))
             };
             match &mut dialog {
                 Dialog::Message(s) => {
@@ -397,20 +415,20 @@ impl Workspace {
                 }
                 Dialog::Name(i, target, name) => {
                     ui.heading(if target.is_some() {
-                        "Создать ярлык"
+                        crate::i18n::tr("Создать ярлык")
                     } else {
-                        "Переименовать"
+                        crate::i18n::tr("Переименовать")
                     });
                     ui.label(i.label());
-                    ui.label("Имя");
+                    ui.label(crate::i18n::tr("Имя"));
                     edit(ui, name);
                     if let Some(dest) = target.as_mut() {
-                        ui.label("Полный путь на этом ПК");
+                        ui.label(crate::i18n::tr("Полный путь на этом ПК"));
                         edit(ui, dest)
                     }
                     if submit(ui) {
                         if shell::leaf(name).is_err() {
-                            ui.label("Проверьте имя");
+                            ui.label(crate::i18n::tr("Проверьте имя"));
                         } else if let Some(dest) = target {
                             let name = if name.to_lowercase().ends_with(".lnk") {
                                 name.clone()
@@ -426,7 +444,7 @@ impl Workspace {
                     }
                 }
                 Dialog::NewFolder(i, name) => {
-                    ui.heading("Создать папку");
+                    ui.heading(crate::i18n::tr("Создать папку"));
                     ui.label(i.label());
                     edit(ui, name);
                     if submit(ui)
@@ -436,28 +454,28 @@ impl Workspace {
                     }
                 }
                 Dialog::Wallpaper(path) => {
-                    ui.heading("Обои");
-                    ui.label("Локальный файл PNG или JPEG");
+                    ui.heading(crate::i18n::tr("Обои"));
+                    ui.label(crate::i18n::tr("Локальный файл PNG или JPEG"));
                     edit(ui, path);
-                    if ui.button("Применить").clicked() {
+                    if ui.button(crate::i18n::tr("Применить")).clicked() {
                         self.wallpaper(env.node, path.clone());
                         done = true
                     }
-                    if ui.button("Вернуть фон OnePC").clicked() {
+                    if ui.button(crate::i18n::tr("Вернуть фон OnePC")).clicked() {
                         self.wallpaper(env.node, String::new());
                         done = true
                     }
                 }
                 Dialog::Confirm(action) => {
-                    ui.heading("Подтверждение");
+                    ui.heading(crate::i18n::tr("Подтверждение"));
                     if let Change::Open(item)=action{
                         ui.strong(env.label(item.host));
                         if item.host.is_some(){
-                            ui.label("Окно откроется на выбранном ПК. Для показа здесь выберите его через «Окна ПК».");
+                            ui.label(crate::i18n::tr("Окно откроется на выбранном ПК. Для показа здесь выберите его через «Окна ПК»."));
                         }
                         if item.path.to_lowercase().ends_with(".exe") && let Some(h)=env.hosts.iter().find(|h|h.id==item.host){
-                            let rating=h.profile.score(h.load,h.free).map_or_else(||"батарея или полноэкранная игра".into(),|v|format!("оценка {v:.2}"));
-                            ui.label(format!("Профиль узла · {rating} · CPU {:.0}% · свободно {:.1} ГиБ",h.load,h.free));
+                            let rating=h.profile.score(h.load,h.free).map_or_else(||crate::i18n::tr("батарея или полноэкранная игра").into(),|v|crate::i18n::trs(format!("оценка {v:.2}")));
+                            ui.label(crate::i18n::trs(format!("Профиль узла · {rating} · CPU {:.0}% · свободно {:.1} ГиБ",h.load,h.free)));
                         }
                     }
                     egui::ScrollArea::vertical()
@@ -466,7 +484,7 @@ impl Workspace {
                             ui.label(action.description());
                         });
                     if ui
-                        .add_enabled(!self.busy(), egui::Button::new("Подтвердить"))
+                        .add_enabled(!self.busy(), egui::Button::new(crate::i18n::tr("Подтвердить")))
                         .clicked()
                     {
                         if matches!(action, Change::Copy(_, _, true, _)) {
@@ -478,9 +496,9 @@ impl Workspace {
                 }
                 Dialog::Windows(p, windows) => {
                     ui.heading(env.label(Some(*p)));
-                    ui.label("Выберите окно для показа на общем столе");
+                    ui.label(crate::i18n::tr("Выберите окно для показа на общем столе"));
                     if windows.is_empty() {
-                        ui.label("Нет доступных окон");
+                        ui.label(crate::i18n::tr("Нет доступных окон"));
                     }
                     egui::ScrollArea::vertical()
                         .max_height(310.)
@@ -504,7 +522,7 @@ impl Workspace {
                         });
                 }
             }
-            if ui.button("Закрыть").clicked() {
+            if ui.button(crate::i18n::tr("Закрыть")).clicked() {
                 done = true
             }
         });

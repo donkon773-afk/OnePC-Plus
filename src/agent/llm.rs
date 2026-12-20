@@ -85,14 +85,17 @@ pub(crate) fn attachment_text_block(att: &Attachment) -> String {
     if is_text_mime(&att.mime, &att.name) {
         let preview = String::from_utf8_lossy(&att.bytes);
         let clipped: String = preview.chars().take(32_000).collect();
-        format!("\n[Вложение: {} ({})]\n{}\n", att.name, att.mime, clipped)
+        crate::i18n::trs(format!(
+            "\n[Вложение: {} ({})]\n{}\n",
+            att.name, att.mime, clipped
+        ))
     } else {
-        format!(
+        crate::i18n::trs(format!(
             "\n[Двоичное вложение: {} ({}, {} байт)]\n",
             att.name,
             att.mime,
             att.bytes.len()
-        )
+        ))
     }
 }
 
@@ -364,8 +367,8 @@ fn stream_openai(
             });
         }
     } else if !raw_buf.is_empty() {
-        let v: Value =
-            serde_json::from_slice(&raw_buf).context("Некорректный JSON-ответ от модели")?;
+        let v: Value = serde_json::from_slice(&raw_buf)
+            .context(crate::i18n::tr("Некорректный JSON-ответ от модели"))?;
         apply_openai_full(&v, &mut turn, sink);
     }
 
@@ -664,8 +667,8 @@ fn stream_anthropic(
             });
         }
     } else if !raw_buf.is_empty() {
-        let v: Value =
-            serde_json::from_slice(&raw_buf).context("Некорректный JSON-ответ Anthropic")?;
+        let v: Value = serde_json::from_slice(&raw_buf)
+            .context(crate::i18n::tr("Некорректный JSON-ответ Anthropic"))?;
         if let Some(blocks) = v.get("content").and_then(|c| c.as_array()) {
             for (idx, b) in blocks.iter().enumerate() {
                 match b.get("type").and_then(|t| t.as_str()).unwrap_or("") {
@@ -934,8 +937,8 @@ fn stream_gemini(
     }
 
     if !is_sse && !raw_buf.is_empty() {
-        let v: Value =
-            serde_json::from_slice(&raw_buf).context("Некорректный JSON-ответ Gemini")?;
+        let v: Value = serde_json::from_slice(&raw_buf)
+            .context(crate::i18n::tr("Некорректный JSON-ответ Gemini"))?;
         if let Some(arr) = v.as_array() {
             for item in arr {
                 apply_gemini_chunk(item, &mut turn, sink);

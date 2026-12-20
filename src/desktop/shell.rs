@@ -58,7 +58,8 @@ fn link_target(p: &Path) -> Result<Option<PathBuf>> {
     if !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) {
         return Ok(None);
     }
-    let raw = crate::programs::shortcut(p)?.context("Нужен прямой ярлык без аргументов")?;
+    let raw = crate::programs::shortcut(p)?
+        .context(crate::i18n::tr("Нужен прямой ярлык без аргументов"))?;
     let target = checked(&raw)?;
     ensure!(
         target.try_exists()?
@@ -118,7 +119,7 @@ fn recycle(p: &Path) -> Result<()> {
             cbSize: size_of::<SHQUERYRBINFO>() as u32,
             ..Default::default()
         };
-        SHQueryRecycleBinW(&root, &mut info).context("Корзина недоступна")?;
+        SHQueryRecycleBinW(&root, &mut info).context(crate::i18n::tr("Корзина недоступна"))?;
         let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)?;
         let obj: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(p.as_os_str()), None)?;
         op.SetOperationFlags(
@@ -143,7 +144,7 @@ fn shortcut(path: &str, dest: &str) -> Result<()> {
     ensure!(target.try_exists()?, "Цель не найдена");
     let temp = tempfile::Builder::new()
         .suffix(".lnk")
-        .tempfile_in(p.parent().context("Нет папки")?)?
+        .tempfile_in(p.parent().context(crate::i18n::tr("Нет папки"))?)?
         .into_temp_path();
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
@@ -213,19 +214,19 @@ pub fn execute(r: Request, check: impl Fn() -> Result<()>) -> Result<Reply> {
                     &HSTRING::from(dst.as_os_str()),
                 )?
             }
-            "Переименовано"
+            crate::i18n::tr("Переименовано")
         }
         Request::Restore(path) => {
             super::recycle::restore(&path)?;
-            "Восстановлено из корзины"
+            crate::i18n::tr("Восстановлено из корзины")
         }
         Request::Recycle(path) => {
             recycle(&object(&path)?)?;
-            "Перемещено в корзину"
+            crate::i18n::tr("Перемещено в корзину")
         }
         Request::Shortcut(path, dest) => {
             shortcut(&path, &dest)?;
-            "Ярлык создан"
+            crate::i18n::tr("Ярлык создан")
         }
         Request::OpenFile(path) => {
             let p = object(&path)?;
@@ -250,7 +251,7 @@ pub fn execute(r: Request, check: impl Fn() -> Result<()>) -> Result<Reply> {
                 "Windows не открыла файл (код {})",
                 result.0 as usize
             );
-            "Открыто"
+            crate::i18n::tr("Открыто")
         }
         _ => bail!("Неизвестная операция"),
     };
@@ -262,20 +263,29 @@ fn windows_files() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let path = |name: &str| tmp.path().join(name).display().to_string();
     let call = |r| execute(r, || Ok(()));
-    fs::write(path("а.txt"), "test")?;
+    fs::write(path(crate::i18n::tr("а.txt")), "test")?;
     fs::write(path("b.txt"), "other")?;
     for name in ["b.txt", r"..\escape", "a:b", "NUL", "a.", ""] {
         assert!(call(Request::Rename(path("а.txt"), name.into())).is_err());
     }
-    call(Request::Rename(path("а.txt"), "новое.txt".into()))?;
+    call(Request::Rename(
+        path(crate::i18n::tr("а.txt")),
+        crate::i18n::tr("новое.txt").into(),
+    ))?;
     assert_eq!(fs::read(path("новое.txt"))?, b"test");
-    let make = Request::Shortcut(path("ярлык.lnk"), path("новое.txt"));
+    let make = Request::Shortcut(
+        path(crate::i18n::tr("ярлык.lnk")),
+        path(crate::i18n::tr("новое.txt")),
+    );
     call(make.clone())?;
     assert!(call(make).is_err());
     assert!(
         matches!(call(Request::Inspect(path("ярлык.lnk")))?,Reply::FileInfo(_,_,_,Some((s,false))) if s==path("новое.txt"))
     );
-    let Reply::Icons(icons) = call(Request::Icons(vec![path("новое.txt"), path("ярлык.lnk")]))?
+    let Reply::Icons(icons) = call(Request::Icons(vec![
+        path(crate::i18n::tr("новое.txt")),
+        path(crate::i18n::tr("ярлык.lnk")),
+    ]))?
     else {
         unreachable!()
     };

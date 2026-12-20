@@ -70,7 +70,9 @@ impl Sender {
             }
             let mut wire = [0; MTU];
             let nonce = self.nonce;
-            self.nonce = nonce.checked_add(1).context("Исчерпаны nonce")?;
+            self.nonce = nonce
+                .checked_add(1)
+                .context(crate::i18n::tr("Исчерпаны nonce"))?;
             wire[..8].copy_from_slice(&nonce.to_be_bytes());
             let n = noise.write_message(nonce, plain, &mut wire[8..])?;
             // Spread the burst over up to 1.5 ms. Avoid millisecond timer rounding.
@@ -240,7 +242,7 @@ impl Receiver {
                     .iter()
                     .take(2048)
                     .position(|v| *v == 0)
-                    .context("Видео: заголовок")?;
+                    .context(crate::i18n::tr("Видео: заголовок"))?;
                 let f: Frame = serde_json::from_slice(&body[..pos])?;
                 ensure!(f.number == self.assembly.last && f.len == body.len() - pos - 1 && f.nvenc);
                 return Ok(Event::Frame(f, body.split_off(pos + 1)));

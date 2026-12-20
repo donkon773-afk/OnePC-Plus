@@ -210,7 +210,9 @@ impl Node {
             .unwrap()
             .insert(key, version.clone());
         if offered && previous.as_ref() != Some(&version) {
-            self.audit(&format!("Предложено обновление {version} от {addr}"))?;
+            self.audit(&crate::i18n::trs(format!(
+                "Предложено обновление {version} от {addr}"
+            )))?;
             self.updates.wake();
         }
         c.put(&VERSION)?;
@@ -225,7 +227,9 @@ impl Node {
         ensure!(m.version == VERSION);
         let mut f = fs::File::open(exe)?;
         ensure!(m.size <= crate::release::MAX && f.metadata()?.len() == m.size as u64);
-        self.audit(&format!("Передача обновления {VERSION} → {addr}"))?;
+        self.audit(&crate::i18n::trs(format!(
+            "Передача обновления {VERSION} → {addr}"
+        )))?;
         c.put(&m)?;
         send_file(
             c,
@@ -316,10 +320,14 @@ impl Node {
                                 if sizes_ok {
                                     UpdateReply::Manifest(Box::new(m))
                                 } else {
-                                    UpdateReply::Error("Файлы пакета в кэше повреждены".into())
+                                    UpdateReply::Error(
+                                        crate::i18n::tr("Файлы пакета в кэше повреждены").into(),
+                                    )
                                 }
                             }
-                            Ok(None) => UpdateReply::Error("Пакет не найден в кэше".into()),
+                            Ok(None) => {
+                                UpdateReply::Error(crate::i18n::tr("Пакет не найден в кэше").into())
+                            }
                             Err(e) => UpdateReply::Error(e.to_string()),
                         }
                     };
@@ -335,11 +343,15 @@ impl Node {
                     let (files_dir, entries) = {
                         let cache = self.updates.cache.lock().unwrap();
                         let Some(m) = cache.get_manifest(&product, &channel)? else {
-                            c.put(&UpdateReply::Error("Пакет не найден".into()))?;
+                            c.put(&UpdateReply::Error(
+                                crate::i18n::tr("Пакет не найден").into(),
+                            ))?;
                             continue;
                         };
                         if m.signed.version != version {
-                            c.put(&UpdateReply::Error("Версия пакета изменилась".into()))?;
+                            c.put(&UpdateReply::Error(
+                                crate::i18n::tr("Версия пакета изменилась").into(),
+                            ))?;
                             continue;
                         }
                         let dir = cache.files_dir(&product, &channel);
@@ -354,18 +366,18 @@ impl Node {
                             }
                         }
                         if let Some(bad) = missing {
-                            c.put(&UpdateReply::Error(format!(
+                            c.put(&UpdateReply::Error(crate::i18n::trs(format!(
                                 "Файл отсутствует в манифесте: {bad}"
-                            )))?;
+                            ))))?;
                             continue;
                         }
                         (dir, list)
                     };
                     let _ = files_dir;
-                    self.audit(&format!(
+                    self.audit(&crate::i18n::trs(format!(
                         "Передача v2 {product}/{channel} {version} ({} файл.) → {addr}",
                         entries.len()
-                    ))?;
+                    )))?;
                     c.put(&UpdateReply::SendingFiles {
                         count: entries.len(),
                     })?;
@@ -510,9 +522,9 @@ impl Node {
 
         let (cache_root_dir, cache_files_dir) = {
             let cache = self.updates.cache.lock().unwrap();
-            let root = cache
-                .root()
-                .context("Нет встроенного ключа владельца (root.v2.json)")?;
+            let root = cache.root().context(crate::i18n::tr(
+                "Нет встроенного ключа владельца (root.v2.json)",
+            ))?;
             verify_manifest(
                 root,
                 cache.product_state(product),
@@ -576,7 +588,7 @@ impl Node {
                     .files
                     .iter()
                     .find(|f| &f.path == rel)
-                    .context("Файл не найден в манифесте")?;
+                    .context(crate::i18n::tr("Файл не найден в манифесте"))?;
                 let dst = rel_to_os_path(staging.path(), rel)?;
                 if let Some(parent) = dst.parent() {
                     fs::create_dir_all(parent)?;
@@ -615,12 +627,12 @@ impl Node {
             .lock()
             .unwrap()
             .import_package(&manifest, staging.path(), now_unix)?;
-        self.audit(&format!(
+        self.audit(&crate::i18n::trs(format!(
             "Проверен пакет v2 {product}/{channel} {} от {} {}",
             manifest.signed.version,
             p.addr,
             code(&p.key)
-        ))?;
+        )))?;
         Ok(Some(manifest))
     }
 
@@ -649,20 +661,24 @@ impl Node {
         c.put(&get)?;
         if !get {
             if available {
-                self.updates.report(format!(
+                self.updates.report(crate::i18n::trs(format!(
                     "Доступна версия {version} · нажмите «Обновить сейчас»"
-                ));
+                )));
             }
             return Ok(None);
         }
-        let m: Manifest = c.get(4096).context("Нет подписанного пакета")?;
+        let m: Manifest = c
+            .get(4096)
+            .context(crate::i18n::tr("Нет подписанного пакета"))?;
         m.verify(public)?;
         ensure!(
             newer(&m.version, current)? && m.version == version,
             "Откат или подмена версии"
         );
-        self.updates
-            .report(format!("Загрузка {} · {}", version, p.addr));
+        self.updates.report(crate::i18n::trs(format!(
+            "Загрузка {} · {}",
+            version, p.addr
+        )));
         let mut data = Vec::new();
         let start = Instant::now();
         receive(
@@ -681,11 +697,11 @@ impl Node {
             },
         )?;
         m.check(&data)?;
-        self.audit(&format!(
+        self.audit(&crate::i18n::trs(format!(
             "Проверена подпись {version} от {} {}",
             p.addr,
             code(&p.key)
-        ))?;
+        )))?;
         Ok(Some(Package {
             manifest: m,
             data,
@@ -714,9 +730,9 @@ impl Node {
         if manual {
             u.report(
                 if peers.is_empty() {
-                    "Нет сопряжённых устройств"
+                    crate::i18n::tr("Нет сопряжённых устройств")
                 } else {
-                    "Проверка обновлений…"
+                    crate::i18n::tr("Проверка обновлений…")
                 }
                 .into(),
             )
@@ -750,7 +766,8 @@ impl Node {
                 }
                 Ok(None) => success = true,
                 Err(e) => {
-                    let msg = format!("Обновление от {} отклонено · {e:#}", p.addr);
+                    let msg =
+                        crate::i18n::trs(format!("Обновление от {} отклонено · {e:#}", p.addr));
                     let _ = self.audit(&msg);
                     if manual
                         || u.version(p.key)
@@ -762,14 +779,16 @@ impl Node {
             }
         }
         if let Some(pkg) = best {
-            u.report(format!(
+            u.report(crate::i18n::trs(format!(
                 "Проверено {} · ожидается перезапуск",
                 pkg.manifest.version
-            ));
+            )));
             *u.pending.lock().unwrap() = Some(pkg)
-        } else if manual && success && *u.status.lock().unwrap() == "Проверка обновлений…"
+        } else if manual
+            && success
+            && *u.status.lock().unwrap() == crate::i18n::tr("Проверка обновлений…")
         {
-            u.report("Новых версий нет".into())
+            u.report(crate::i18n::tr("Новых версий нет").into())
         }
     }
     pub fn poll_updates(self: &Arc<Self>) {
@@ -794,7 +813,9 @@ impl Node {
         if (!pkg.manual && !self.updates.auto.load(Relaxed))
             || self.trusted(pkg.key, pkg.epoch).is_err()
         {
-            let _ = self.audit("Установка отменена · доступ отозван или автообновление выключено");
+            let _ = self.audit(crate::i18n::tr(
+                "Установка отменена · доступ отозван или автообновление выключено",
+            ));
             return None;
         }
         Some(pkg)

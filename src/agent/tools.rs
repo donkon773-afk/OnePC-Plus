@@ -150,7 +150,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "run_command",
-            description: "Выполнить команду PowerShell или cmd на выбранном устройстве OnePC и вернуть код выхода, stdout и stderr.",
+            description: crate::i18n::tr(
+                "Выполнить команду PowerShell или cmd на выбранном устройстве OnePC и вернуть код выхода, stdout и stderr.",
+            ),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -165,7 +167,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "read_file",
-            description: "Прочитать текстовый файл на выбранном устройстве OnePC (с необязательным диапазоном строк).",
+            description: crate::i18n::tr(
+                "Прочитать текстовый файл на выбранном устройстве OnePC (с необязательным диапазоном строк).",
+            ),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -179,7 +183,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "write_file",
-            description: "Создать или перезаписать файл на выбранном устройстве OnePC. Перед изменением автоматически сохраняется резервная копия для отката.",
+            description: crate::i18n::tr(
+                "Создать или перезаписать файл на выбранном устройстве OnePC. Перед изменением автоматически сохраняется резервная копия для отката.",
+            ),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -193,7 +199,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "edit_file",
-            description: "Точечно отредактировать файл на выбранном устройстве OnePC (замена фрагмента old_text на new_text). Перед правкой автоматически создаётся резервная копия для отката.",
+            description: crate::i18n::tr(
+                "Точечно отредактировать файл на выбранном устройстве OnePC (замена фрагмента old_text на new_text). Перед правкой автоматически создаётся резервная копия для отката.",
+            ),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -208,7 +216,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "list_dir",
-            description: "Показать список файлов и папок (или список дисков при пустом path) на выбранном устройстве OnePC.",
+            description: crate::i18n::tr(
+                "Показать список файлов и папок (или список дисков при пустом path) на выбранном устройстве OnePC.",
+            ),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -219,7 +229,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "search_files",
-            description: "Поиск по именам файлов и тексту внутри файлов в указанной папке на выбранном устройстве OnePC.",
+            description: crate::i18n::tr(
+                "Поиск по именам файлов и тексту внутри файлов в указанной папке на выбранном устройстве OnePC.",
+            ),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -234,7 +246,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "list_processes",
-            description: "Получить список запущенных процессов на выбранном устройстве OnePC.",
+            description: crate::i18n::tr(
+                "Получить список запущенных процессов на выбранном устройстве OnePC.",
+            ),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -245,7 +259,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "start_process",
-            description: "Запустить исполняемый файл (.exe) на выбранном устройстве OnePC (без обхода UAC).",
+            description: crate::i18n::tr(
+                "Запустить исполняемый файл (.exe) на выбранном устройстве OnePC (без обхода UAC).",
+            ),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -258,7 +274,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "stop_process",
-            description: "Завершить процесс по PID на выбранном устройстве OnePC.",
+            description: crate::i18n::tr("Завершить процесс по PID на выбранном устройстве OnePC."),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -272,7 +288,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "copy_between_devices",
-            description: "Скопировать файл или папку между устройствами OnePC (через tree::transfer и хранилище по содержимому CAS).",
+            description: crate::i18n::tr(
+                "Скопировать файл или папку между устройствами OnePC (через tree::transfer и хранилище по содержимому CAS).",
+            ),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -287,7 +305,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "web_fetch",
-            description: "Выполнить HTTP/HTTPS-запрос (только если веб-запросы разрешены в настройках профиля/сессии).",
+            description: crate::i18n::tr(
+                "Выполнить HTTP/HTTPS-запрос (только если веб-запросы разрешены в настройках профиля/сессии).",
+            ),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -300,7 +320,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "get_metrics",
-            description: "Получить текущие замеры ресурсов (CPU, RAM, диски, GPU, сеть) на выбранном устройстве OnePC.",
+            description: crate::i18n::tr(
+                "Получить текущие замеры ресурсов (CPU, RAM, диски, GPU, сеть) на выбранном устройстве OnePC.",
+            ),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -310,7 +332,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "rollback_file",
-            description: "Откатить файл к резервной копии, созданной ранее инструментом write_file или edit_file.",
+            description: crate::i18n::tr(
+                "Откатить файл к резервной копии, созданной ранее инструментом write_file или edit_file.",
+            ),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -362,33 +386,35 @@ pub fn describe_environment(node: &Node) -> String {
     let os = sysinfo::System::long_os_version().unwrap_or_else(|_| "Windows".into());
     let local_stats = node.stats.lock().unwrap().clone();
     let mut out = String::new();
-    out.push_str("Среда OnePC Plus (доступные устройства):\n");
-    out.push_str(&format!(
+    out.push_str(crate::i18n::tr(
+        "Среда OnePC Plus (доступные устройства):\n",
+    ));
+    out.push_str(&crate::i18n::trs(format!(
         "- Устройство \"local\" (имя: {}, код: {}, адрес: {}): ОС={}, {}\n",
         node.name,
         code(&node.id.key()),
         node.id.addr,
         os,
         format_stats_short(&local_stats)
-    ));
+    )));
 
     let (_, outgoing) = node.known();
     if outgoing.is_empty() {
-        out.push_str("- Удалённых сопряжённых устройств нет.\n");
+        out.push_str(crate::i18n::tr("- Удалённых сопряжённых устройств нет.\n"));
     } else {
         for dev in outgoing {
             let stats_str = match node.call(dev.peer, Request::Monitor, "") {
                 Ok(Reply::Stats(s)) => format_stats_short(&s),
-                _ => "не в сети или нет данных мониторинга".to_string(),
+                _ => crate::i18n::tr("не в сети или нет данных мониторинга").to_string(),
             };
-            out.push_str(&format!(
+            out.push_str(&crate::i18n::trs(format!(
                 "- Устройство {:?} (код: {}, адрес: {}, права: {:?}): {}\n",
                 dev.name,
                 code(&dev.peer.key),
                 dev.peer.addr,
                 dev.access,
                 stats_str
-            ));
+            )));
         }
     }
     out
@@ -403,11 +429,11 @@ fn format_stats_short(s: &Stats) -> String {
         .map(|(m, used, tot)| {
             let free_gb = tot.saturating_sub(*used) as f64 / (1024.0 * 1024.0 * 1024.0);
             let tot_gb = *tot as f64 / (1024.0 * 1024.0 * 1024.0);
-            format!("{m} свободно {free_gb:.1}/{tot_gb:.1} ГБ")
+            crate::i18n::trs(format!("{m} свободно {free_gb:.1}/{tot_gb:.1} ГБ"))
         })
         .collect();
     let gpus: Vec<String> = s.gpu.iter().map(|g| g.0.clone()).collect();
-    format!(
+    crate::i18n::trs(format!(
         "CPU: {} ({:.0}%), RAM: {:.1}/{:.1} ГБ, диски: [{}], GPU: [{}]",
         if s.cpu.is_empty() { "—" } else { &s.cpu },
         s.load,
@@ -415,7 +441,7 @@ fn format_stats_short(s: &Stats) -> String {
         ram_tot,
         disks.join("; "),
         gpus.join(", ")
-    )
+    ))
 }
 
 // --- Резервные копии файлов до изменения и откат ---
@@ -484,38 +510,43 @@ pub fn local_rollback(profile: &Path, backup_id: &str) -> Result<String> {
     );
     let dir = backups_dir(profile);
     let meta_path = dir.join(format!("{backup_id}.json"));
-    let meta: BackupMeta = serde_json::from_slice(
-        &fs::read(&meta_path).with_context(|| format!("Резервная копия {backup_id} не найдена"))?,
-    )?;
+    let meta: BackupMeta =
+        serde_json::from_slice(&fs::read(&meta_path).with_context(|| {
+            crate::i18n::trs(format!("Резервная копия {backup_id} не найдена"))
+        })?)?;
     let target = checked(&meta.path)?;
     if meta.existed {
         let bin = fs::read(dir.join(format!("{backup_id}.bin")))?;
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        let mut tmp = tempfile::NamedTempFile::new_in(target.parent().context("Нет папки")?)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(
+            target.parent().context(crate::i18n::tr("Нет папки"))?,
+        )?;
         tmp.write_all(&bin)?;
         tmp.as_file().sync_all()?;
         tmp.persist(&target)?;
-        Ok(format!(
+        Ok(crate::i18n::trs(format!(
             "Файл {} восстановлен из копии {backup_id}",
             meta.path
-        ))
+        )))
     } else {
         if target.try_exists()? {
             fs::remove_file(&target)?;
         }
-        Ok(format!(
+        Ok(crate::i18n::trs(format!(
             "Новый файл {} удалён (откат копии {backup_id})",
             meta.path
-        ))
+        )))
     }
 }
 
 /// Откатывает правку файла на локальном или удалённом устройстве.
 pub fn rollback(node: &Node, device: &str, backup_id: &str) -> Result<String> {
     let (_, peer) = resolve_device(node, Some(device))?;
-    node.audit(&format!("Агент откат [{device}] копия {backup_id}"))?;
+    node.audit(&crate::i18n::trs(format!(
+        "Агент откат [{device}] копия {backup_id}"
+    )))?;
     match peer {
         None => local_rollback(&node.profile, backup_id),
         Some(p) => match node.call(
@@ -533,7 +564,7 @@ pub fn rollback(node: &Node, device: &str, backup_id: &str) -> Result<String> {
 
 pub fn simple_diff(path: &str, before: &str, after: &str) -> String {
     if before == after {
-        return format!("--- {path}\n+++ {path}\n(без изменений)");
+        return crate::i18n::trs(format!("--- {path}\n+++ {path}\n(без изменений)"));
     }
     let old_lines: Vec<&str> = before.lines().collect();
     let new_lines: Vec<&str> = after.lines().collect();
@@ -564,7 +595,7 @@ pub fn simple_diff(path: &str, before: &str, after: &str) -> String {
     let mut emitted = 0usize;
     for l in &old_lines[prefix..old_end] {
         if emitted >= 120 {
-            out.push_str("... [дифф сокращён]\n");
+            out.push_str(crate::i18n::tr("... [дифф сокращён]\n"));
             break;
         }
         out.push('-');
@@ -574,7 +605,7 @@ pub fn simple_diff(path: &str, before: &str, after: &str) -> String {
     }
     for l in &new_lines[prefix..new_end] {
         if emitted >= 240 {
-            out.push_str("... [дифф сокращён]\n");
+            out.push_str(crate::i18n::tr("... [дифф сокращён]\n"));
             break;
         }
         out.push('+');
@@ -610,7 +641,8 @@ pub fn local_write_file(
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut tmp = tempfile::NamedTempFile::new_in(target.parent().context("Нет папки")?)?;
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(target.parent().context(crate::i18n::tr("Нет папки"))?)?;
     tmp.write_all(content)?;
     tmp.as_file().sync_all()?;
     if existed {
@@ -639,7 +671,7 @@ pub fn local_edit_file(
     ensure!(target.is_file(), "Файл не найден: {path}");
     let raw = fs::read(&target)?;
     ensure!(raw.len() <= 16 * 1024 * 1024, "Файл больше 16 МиБ");
-    let before = String::from_utf8(raw).context("Файл не в кодировке UTF-8")?;
+    let before = String::from_utf8(raw).context(crate::i18n::tr("Файл не в кодировке UTF-8"))?;
     let count = before.matches(old_text).count();
     ensure!(count > 0, "Фрагмент old_text не найден в файле");
     if !replace_all && count > 1 {
@@ -653,7 +685,8 @@ pub fn local_edit_file(
         before.replacen(old_text, new_text, 1)
     };
     let backup = create_backup(profile, &target, backup_id)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(target.parent().context("Нет папки")?)?;
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(target.parent().context(crate::i18n::tr("Нет папки"))?)?;
     tmp.write_all(after.as_bytes())?;
     tmp.as_file().sync_all()?;
     tmp.persist(&target)?;
@@ -795,7 +828,7 @@ fn drain_pipe(mut stream: impl Read + Send + 'static) -> mpsc::Receiver<String> 
             String::from_utf16_lossy(&wide[..n.max(0) as usize])
         });
         if truncated {
-            text.push_str("\n[вывод сокращён]");
+            text.push_str(crate::i18n::tr("\n[вывод сокращён]"));
         }
         let _ = tx.send(text);
     });
@@ -855,14 +888,16 @@ pub fn exec_shell(
         return Ok(ShellOutput {
             exit_code: -1,
             stdout: String::new(),
-            stderr: "Остановлено до запуска".into(),
+            stderr: crate::i18n::tr("Остановлено до запуска").into(),
             timed_out: false,
             stopped: true,
         });
     }
 
     let job = ProcessJob::create_kill_on_close();
-    let mut child = cmd.spawn().context("Не удалось запустить оболочку")?;
+    let mut child = cmd
+        .spawn()
+        .context(crate::i18n::tr("Не удалось запустить оболочку"))?;
     if let Some(ref j) = job {
         j.assign(&child);
     }
@@ -944,7 +979,7 @@ pub fn execute_tool(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> ToolExec
         Ok(res) => res,
         Err(e) => ToolExecution {
             ok: false,
-            output: format!("Ошибка: {e:#}"),
+            output: crate::i18n::trs(format!("Ошибка: {e:#}")),
             file_changed: None,
             stopped: ctx.cancel.is_stopped(),
         },
@@ -972,7 +1007,7 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
     if ctx.cancel.is_stopped() {
         return Ok(ToolExecution {
             ok: false,
-            output: "Остановлено пользователем".into(),
+            output: crate::i18n::tr("Остановлено пользователем").into(),
             file_changed: None,
             stopped: true,
         });
@@ -988,7 +1023,7 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
     let device_arg = args.get("device").and_then(|v| v.as_str());
     let (device_label, peer) = resolve_device(ctx.node, device_arg)?;
     if let Some(p) = peer {
-        mark_remote_active(ctx, p, &format!("Агент · {tool}"));
+        mark_remote_active(ctx, p, &crate::i18n::trs(format!("Агент · {tool}")));
     }
 
     match tool {
@@ -1001,7 +1036,7 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
             let command = args
                 .get("command")
                 .and_then(|v| v.as_str())
-                .context("Отсутствует параметр command")?
+                .context(crate::i18n::tr("Отсутствует параметр command"))?
                 .to_string();
             let cwd = args.get("cwd").and_then(|v| v.as_str()).map(String::from);
             let timeout_sec = args
@@ -1010,10 +1045,10 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
                 .unwrap_or(60)
                 .clamp(1, 300) as u32;
 
-            ctx.node.audit(&format!(
+            ctx.node.audit(&crate::i18n::trs(format!(
                 "Агент run_command [{device_label}] {shell}: {}",
                 command.chars().take(120).collect::<String>()
-            ))?;
+            )))?;
 
             let out = match peer {
                 None => exec_shell(&shell, &command, cwd.as_deref(), timeout_sec, || {
@@ -1060,7 +1095,7 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
             let path = args
                 .get("path")
                 .and_then(|v| v.as_str())
-                .context("Отсутствует параметр path")?;
+                .context(crate::i18n::tr("Отсутствует параметр path"))?;
             let offset = args
                 .get("offset_lines")
                 .and_then(|v| v.as_u64())
@@ -1072,8 +1107,9 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
                 .unwrap_or(400)
                 .clamp(1, 2000) as usize;
 
-            ctx.node
-                .audit(&format!("Агент read_file [{device_label}] {path}"))?;
+            ctx.node.audit(&crate::i18n::trs(format!(
+                "Агент read_file [{device_label}] {path}"
+            )))?;
 
             let bytes = match peer {
                 None => {
@@ -1102,7 +1138,10 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
                 body.push_str(&format!("{:>5} | {line}\n", start + i + 1));
             }
             if end < lines.len() {
-                body.push_str(&format!("... (всего строк: {})\n", lines.len()));
+                body.push_str(&crate::i18n::trs(format!(
+                    "... (всего строк: {})\n",
+                    lines.len()
+                )));
             }
             Ok(ToolExecution {
                 ok: true,
@@ -1115,20 +1154,20 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
             let path = args
                 .get("path")
                 .and_then(|v| v.as_str())
-                .context("Отсутствует параметр path")?;
+                .context(crate::i18n::tr("Отсутствует параметр path"))?;
             let content = args
                 .get("content")
                 .and_then(|v| v.as_str())
-                .context("Отсутствует параметр content")?;
+                .context(crate::i18n::tr("Отсутствует параметр content"))?;
             let overwrite = args
                 .get("overwrite")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true);
 
-            ctx.node.audit(&format!(
+            ctx.node.audit(&crate::i18n::trs(format!(
                 "Агент write_file [{device_label}] {path} ({} байт)",
                 content.len()
-            ))?;
+            )))?;
 
             let (saved_path, diff, backup) = match peer {
                 None => {
@@ -1150,7 +1189,9 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
             };
             Ok(ToolExecution {
                 ok: true,
-                output: format!("Файл записан: {saved_path}\nbackup: {backup}\n{diff}"),
+                output: crate::i18n::trs(format!(
+                    "Файл записан: {saved_path}\nbackup: {backup}\n{diff}"
+                )),
                 file_changed: Some(FileChangeRecord {
                     device: device_label,
                     path: saved_path,
@@ -1164,22 +1205,23 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
             let path = args
                 .get("path")
                 .and_then(|v| v.as_str())
-                .context("Отсутствует параметр path")?;
+                .context(crate::i18n::tr("Отсутствует параметр path"))?;
             let old_text = args
                 .get("old_text")
                 .and_then(|v| v.as_str())
-                .context("Отсутствует параметр old_text")?;
+                .context(crate::i18n::tr("Отсутствует параметр old_text"))?;
             let new_text = args
                 .get("new_text")
                 .and_then(|v| v.as_str())
-                .context("Отсутствует параметр new_text")?;
+                .context(crate::i18n::tr("Отсутствует параметр new_text"))?;
             let replace_all = args
                 .get("replace_all")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
 
-            ctx.node
-                .audit(&format!("Агент edit_file [{device_label}] {path}"))?;
+            ctx.node.audit(&crate::i18n::trs(format!(
+                "Агент edit_file [{device_label}] {path}"
+            )))?;
 
             let (saved_path, diff, backup) = match peer {
                 None => local_edit_file(
@@ -1207,7 +1249,9 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
             };
             Ok(ToolExecution {
                 ok: true,
-                output: format!("Файл изменён: {saved_path}\nbackup: {backup}\n{diff}"),
+                output: crate::i18n::trs(format!(
+                    "Файл изменён: {saved_path}\nbackup: {backup}\n{diff}"
+                )),
                 file_changed: Some(FileChangeRecord {
                     device: device_label,
                     path: saved_path,
@@ -1234,7 +1278,10 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
                 ));
             }
             if entries.len() > 500 {
-                out.push_str(&format!("... всего записей: {}\n", entries.len()));
+                out.push_str(&crate::i18n::trs(format!(
+                    "... всего записей: {}\n",
+                    entries.len()
+                )));
             }
             Ok(ToolExecution {
                 ok: true,
@@ -1247,11 +1294,11 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
             let path = args
                 .get("path")
                 .and_then(|v| v.as_str())
-                .context("Отсутствует параметр path")?;
+                .context(crate::i18n::tr("Отсутствует параметр path"))?;
             let pattern = args
                 .get("pattern")
                 .and_then(|v| v.as_str())
-                .context("Отсутствует параметр pattern")?;
+                .context(crate::i18n::tr("Отсутствует параметр pattern"))?;
             let name_glob = args.get("name_glob").and_then(|v| v.as_str());
             let max_results = args
                 .get("max_results")
@@ -1259,9 +1306,9 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
                 .unwrap_or(50)
                 .clamp(1, 200) as u32;
 
-            ctx.node.audit(&format!(
+            ctx.node.audit(&crate::i18n::trs(format!(
                 "Агент search_files [{device_label}] {path} ({pattern:?})"
-            ))?;
+            )))?;
 
             let hits = match peer {
                 None => local_search(path, pattern, name_glob, max_results)?,
@@ -1280,7 +1327,7 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
                 },
             };
             let output = if hits.is_empty() {
-                "Совпадений не найдено.".to_string()
+                crate::i18n::tr("Совпадений не найдено.").to_string()
             } else {
                 hits.join("\n")
             };
@@ -1311,7 +1358,7 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
                     continue;
                 }
                 if shown >= 300 {
-                    out.push_str("... [список сокращён]\n");
+                    out.push_str(crate::i18n::tr("... [список сокращён]\n"));
                     break;
                 }
                 out.push_str(&format!("{pid:>7}  start={start}  {name}\n"));
@@ -1328,7 +1375,7 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
             let path = args
                 .get("path")
                 .and_then(|v| v.as_str())
-                .context("Отсутствует параметр path")?
+                .context(crate::i18n::tr("Отсутствует параметр path"))?
                 .to_string();
             let proc_args: Vec<String> = args
                 .get("args")
@@ -1353,7 +1400,7 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
             let pid = args
                 .get("pid")
                 .and_then(|v| v.as_u64())
-                .context("Отсутствует параметр pid")? as u32;
+                .context(crate::i18n::tr("Отсутствует параметр pid"))? as u32;
             let mut start_time = args.get("start_time").and_then(|v| v.as_u64());
             let mut name = args.get("name").and_then(|v| v.as_str()).map(String::from);
             if start_time.is_none() || name.is_none() {
@@ -1367,7 +1414,7 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
                 let found = procs
                     .into_iter()
                     .find(|(p, _, _)| *p == pid)
-                    .with_context(|| format!("Процесс PID {pid} не найден"))?;
+                    .with_context(|| crate::i18n::trs(format!("Процесс PID {pid} не найден")))?;
                 start_time = Some(found.1);
                 name = Some(found.2);
             }
@@ -1405,7 +1452,7 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
             let backup = args
                 .get("backup")
                 .and_then(|v| v.as_str())
-                .context("Отсутствует параметр backup")?;
+                .context(crate::i18n::tr("Отсутствует параметр backup"))?;
             let msg = match peer {
                 None => local_rollback(&ctx.node.profile, backup)?,
                 Some(p) => match ctx.node.call(
@@ -1434,20 +1481,20 @@ fn exec_copy_between_devices(ctx: &ToolContext<'_>, args: &Value) -> Result<Tool
     let s_dev = args
         .get("source_device")
         .and_then(|v| v.as_str())
-        .context("Отсутствует source_device")?;
+        .context(crate::i18n::tr("Отсутствует source_device"))?;
     let s_path = args
         .get("source_path")
         .and_then(|v| v.as_str())
-        .context("Отсутствует source_path")?
+        .context(crate::i18n::tr("Отсутствует source_path"))?
         .to_string();
     let d_dev = args
         .get("dest_device")
         .and_then(|v| v.as_str())
-        .context("Отсутствует dest_device")?;
+        .context(crate::i18n::tr("Отсутствует dest_device"))?;
     let d_path = args
         .get("dest_path")
         .and_then(|v| v.as_str())
-        .context("Отсутствует dest_path")?
+        .context(crate::i18n::tr("Отсутствует dest_path"))?
         .to_string();
     let folder = args
         .get("folder")
@@ -1457,10 +1504,10 @@ fn exec_copy_between_devices(ctx: &ToolContext<'_>, args: &Value) -> Result<Tool
     let (_, from_peer) = resolve_device(ctx.node, Some(s_dev))?;
     let (_, to_peer) = resolve_device(ctx.node, Some(d_dev))?;
     if let Some(p) = from_peer {
-        mark_remote_active(ctx, p, "Агент · копирование");
+        mark_remote_active(ctx, p, crate::i18n::tr("Агент · копирование"));
     }
     if let Some(p) = to_peer {
-        mark_remote_active(ctx, p, "Агент · копирование");
+        mark_remote_active(ctx, p, crate::i18n::tr("Агент · копирование"));
     }
 
     let Reply::Ok(msg) = tree::transfer(
@@ -1489,17 +1536,17 @@ fn exec_web_fetch(ctx: &ToolContext<'_>, args: &Value) -> Result<ToolExecution> 
     let url = args
         .get("url")
         .and_then(|v| v.as_str())
-        .context("Отсутствует параметр url")?;
+        .context(crate::i18n::tr("Отсутствует параметр url"))?;
     let method = args
         .get("method")
         .and_then(|v| v.as_str())
         .unwrap_or("GET")
         .to_ascii_uppercase();
     let body = args.get("body").and_then(|v| v.as_str()).unwrap_or("");
-    ctx.node.audit(&format!(
+    ctx.node.audit(&crate::i18n::trs(format!(
         "Агент web_fetch {method} {}",
         url.split('?').next().unwrap_or(url)
-    ))?;
+    )))?;
 
     let headers = vec![("Accept".to_string(), "*/*".to_string())];
     let req = HttpRequest {
@@ -1563,10 +1610,10 @@ pub fn serve_agent_rpc(
             ensure!(!c.peer_disconnected(), "Соединение закрыто инициатором");
             let _guard = node.agent.begin_remote_op(
                 key,
-                &format!(
+                &crate::i18n::trs(format!(
                     "Команда {shell}: {}",
                     command.chars().take(60).collect::<String>()
-                ),
+                )),
             );
             let out = exec_shell(&shell, &command, cwd.as_deref(), timeout_sec, || {
                 check().is_err() || node.agent.is_remote_killed(key) || c.peer_disconnected()
@@ -1590,7 +1637,9 @@ pub fn serve_agent_rpc(
                 "Агент остановлен пользователем на этом устройстве"
             );
             crate::agent::policy::check_hard_forbidden("write_file", &json!({ "path": path }))?;
-            let _guard = node.agent.begin_remote_op(key, &format!("Запись {path}"));
+            let _guard = node
+                .agent
+                .begin_remote_op(key, &crate::i18n::trs(format!("Запись {path}")));
             let (saved, diff, backup) = local_write_file(
                 &node.profile,
                 &path,
@@ -1616,7 +1665,9 @@ pub fn serve_agent_rpc(
                 "Агент остановлен пользователем на этом устройстве"
             );
             crate::agent::policy::check_hard_forbidden("edit_file", &json!({ "path": path }))?;
-            let _guard = node.agent.begin_remote_op(key, &format!("Правка {path}"));
+            let _guard = node
+                .agent
+                .begin_remote_op(key, &crate::i18n::trs(format!("Правка {path}")));
             let (saved, diff, backup) = local_edit_file(
                 &node.profile,
                 &path,
@@ -1637,14 +1688,16 @@ pub fn serve_agent_rpc(
             name_glob,
             max_results,
         } => {
-            let _guard = node.agent.begin_remote_op(key, &format!("Поиск в {path}"));
+            let _guard = node
+                .agent
+                .begin_remote_op(key, &crate::i18n::trs(format!("Поиск в {path}")));
             let hits = local_search(&path, &pattern, name_glob.as_deref(), max_results)?;
             Ok(Ok(Reply::AgentSearchHits(hits)))
         }
         Request::AgentRollback { backup_id } => {
             let _guard = node
                 .agent
-                .begin_remote_op(key, &format!("Откат копии {backup_id}"));
+                .begin_remote_op(key, &crate::i18n::trs(format!("Откат копии {backup_id}")));
             let msg = local_rollback(&node.profile, &backup_id)?;
             Ok(Ok(Reply::Ok(msg)))
         }

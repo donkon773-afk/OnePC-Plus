@@ -426,7 +426,7 @@ impl Encoder {
                     None
                 };
                 ok(self.api.unlock.unwrap()(s, self.output), "unlock")?;
-                data.context("NVENC: пустой кадр")
+                data.context(crate::i18n::tr("NVENC: пустой кадр"))
             })();
             ok(self.api.unmap.unwrap()(s, map.input), "unmap")?;
             result

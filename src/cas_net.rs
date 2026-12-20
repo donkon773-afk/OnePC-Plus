@@ -38,7 +38,7 @@ pub fn serve(
                 c.send(part)?;
             }
             c.send(&[])?;
-            Reply::Ok(format!("{} байт", data.len()))
+            Reply::Ok(crate::i18n::trs(format!("{} байт", data.len())))
         }
         Request::CasPut(hash, size) => {
             ensure!(size as usize <= CHUNK, "Блок больше 4 МиБ");
@@ -55,7 +55,7 @@ pub fn serve(
                 check,
             )?;
             s.put(&hash, &buf)?;
-            Reply::Ok(format!("{size} байт"))
+            Reply::Ok(crate::i18n::trs(format!("{size} байт")))
         }
         Request::CasFetch(source, hashes) => {
             ensure!(hashes.len() <= 1 << 16, "Слишком много блоков");
@@ -80,7 +80,7 @@ pub fn serve(
             }
             check()?;
             let n = store()?.assemble(&m, &dst)?;
-            Reply::Ok(format!("{n} байт"))
+            Reply::Ok(crate::i18n::trs(format!("{n} байт")))
         }
         other => return Ok(Err(other)),
     }))
@@ -131,7 +131,8 @@ pub fn put_chunk(node: &Node, p: Peer, hash: &str, data: &[u8]) -> Result<()> {
 /// Старый узел без `Cas*` отвечает ошибкой версии протокола.
 pub fn unsupported(e: &anyhow::Error) -> bool {
     let s = e.to_string();
-    s.contains("Несовместимая версия") || s.contains("Неизвестная операция")
+    s.contains(crate::i18n::tr("Несовместимая версия"))
+        || s.contains(crate::i18n::tr("Неизвестная операция"))
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -204,11 +205,15 @@ fn chunk_len(m: &Manifest, hash: &str) -> u64 {
 pub fn describe(r: &Request) -> Option<String> {
     Some(match r {
         Request::CasPublish(p) => format!("CasPublish({p:?})"),
-        Request::CasHave(h) => format!("CasHave({} блоков)", h.len()),
+        Request::CasHave(h) => crate::i18n::trs(format!("CasHave({} блоков)", h.len())),
         Request::CasGet(h) => format!("CasGet({})", &h[..h.len().min(12)]),
         Request::CasPut(h, n) => format!("CasPut({}, {n})", &h[..h.len().min(12)]),
-        Request::CasFetch(p, h) => format!("CasFetch({}, {} блоков)", p.addr, h.len()),
-        Request::CasAssemble(m, d) => format!("CasAssemble({} байт → {d:?})", m.size),
+        Request::CasFetch(p, h) => {
+            crate::i18n::trs(format!("CasFetch({}, {} блоков)", p.addr, h.len()))
+        }
+        Request::CasAssemble(m, d) => {
+            crate::i18n::trs(format!("CasAssemble({} байт → {d:?})", m.size))
+        }
         _ => return None,
     })
 }

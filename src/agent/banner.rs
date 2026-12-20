@@ -277,7 +277,7 @@ impl AgentNodeState {
             parts.push(label.clone());
         }
         for lease in g.remote_leases.values() {
-            parts.push(format!("удалённо: {}", lease.label));
+            parts.push(crate::i18n::trs(format!("удалённо: {}", lease.label)));
         }
         Some(parts.join(" · "))
     }

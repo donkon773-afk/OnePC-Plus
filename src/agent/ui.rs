@@ -76,7 +76,7 @@ impl ProfilesPanel {
                 self.loaded_profile_dir = Some(n.profile.clone());
             }
             Err(e) => {
-                self.notice = format!("Ошибка чтения профилей: {e:#}");
+                self.notice = crate::i18n::trs(format!("Ошибка чтения профилей: {e:#}"));
             }
         }
     }
@@ -105,29 +105,31 @@ impl ProfilesPanel {
 
     /// Вход «из приложения нейросети»: Claude Code, Codex, Antigravity, Vibe получают инструменты OnePC через MCP.
     fn render_mcp(&mut self, ui: &mut Ui, n: &Node) {
-        ui.heading("Приложения нейросетей (MCP)");
-        ui.label("Claude Code, Codex, Antigravity, Mistral Vibe и другие клиенты MCP, запущенные на этом ПК, получают инструменты OnePC: файлы, команды, процессы и метрики — здесь и на сопряжённых ПК.");
+        ui.heading(crate::i18n::tr("Приложения нейросетей (MCP)"));
+        ui.label(crate::i18n::tr("Claude Code, Codex, Antigravity, Mistral Vibe и другие клиенты MCP, запущенные на этом ПК, получают инструменты OnePC: файлы, команды, процессы и метрики — здесь и на сопряжённых ПК."));
         let mut enabled = n.agent_mcp_enabled();
         if ui
-            .checkbox(&mut enabled, "Разрешить приложениям нейросетей управлять ПК через OnePC")
-            .on_hover_text("Запреты (антивирус, брандмауэр, UAC) действуют всегда, каждый вызов пишется в журнал. На другом ПК без «доверенной пары» его владелец подтверждает команды.")
+            .checkbox(&mut enabled, crate::i18n::tr("Разрешить приложениям нейросетей управлять ПК через OnePC"))
+            .on_hover_text(crate::i18n::tr("Запреты (антивирус, брандмауэр, UAC) действуют всегда, каждый вызов пишется в журнал. На другом ПК без «доверенной пары» его владелец подтверждает команды."))
             .changed()
         {
             if let Err(e) = n.set_agent_mcp(enabled) {
-                self.notice = format!("Ошибка: {e:#}");
+                self.notice = crate::i18n::trs(format!("Ошибка: {e:#}"));
             }
         }
         if !enabled {
             return;
         }
-        ui.small("Подключите один раз в терминале (OnePC Plus при работе должен быть запущен):");
+        ui.small(crate::i18n::tr(
+            "Подключите один раз в терминале (OnePC Plus при работе должен быть запущен):",
+        ));
         for (app, cmd) in crate::agent::mcp::setup_commands() {
             ui.horizontal_wrapped(|ui| {
                 ui.add_sized([110., 20.], egui::Label::new(app));
                 ui.monospace(&cmd);
-                if ui.small_button("Копировать").clicked() {
+                if ui.small_button(crate::i18n::tr("Копировать")).clicked() {
                     ui.ctx().copy_text(cmd.clone());
-                    self.notice = format!("Команда для {app} скопирована");
+                    self.notice = crate::i18n::trs(format!("Команда для {app} скопирована"));
                 }
             });
         }
@@ -159,12 +161,12 @@ impl ProfilesPanel {
             self.spawn_cli_detect();
         }
 
-        ui.heading("Нейросети");
-        ui.label("Добавление в 1–2 клика: выберите шаблон, введите ключ или адрес и нажмите «Добавить и проверить». Ключи шифруются через DPAPI и не попадают в журнал и интерфейс.");
+        ui.heading(crate::i18n::tr("Нейросети"));
+        ui.label(crate::i18n::tr("Добавление в 1–2 клика: выберите шаблон, введите ключ или адрес и нажмите «Добавить и проверить». Ключи шифруются через DPAPI и не попадают в журнал и интерфейс."));
         ui.add_space(6.);
 
         let all_templates = templates();
-        ui.strong("1. Выберите шаблон");
+        ui.strong(crate::i18n::tr("1. Выберите шаблон"));
         ui.horizontal_wrapped(|ui| {
             for (idx, tpl) in all_templates.iter().enumerate() {
                 let selected = self.selected_template == idx;
@@ -183,11 +185,11 @@ impl ProfilesPanel {
         if let Some(tool) = cli_tool {
             // CLI: адреса и ключа нет, вместо них — состояние программы на этом ПК.
             ui.horizontal_wrapped(|ui| {
-                ui.add_sized([120., 22.], egui::Label::new("Программа"));
+                ui.add_sized([120., 22.], egui::Label::new(crate::i18n::tr("Программа")));
                 match self.cli_status.get(&tool) {
                     _ if self.cli_detecting => {
                         ui.spinner();
-                        ui.label("Поиск CLI на этом ПК…");
+                        ui.label(crate::i18n::tr("Поиск CLI на этом ПК…"));
                     }
                     Some(st) => {
                         let color = if st.ready() {
@@ -198,11 +200,14 @@ impl ProfilesPanel {
                         ui.colored_label(color, st.summary());
                     }
                     None => {
-                        ui.label("Не проверялось");
+                        ui.label(crate::i18n::tr("Не проверялось"));
                     }
                 }
                 if ui
-                    .add_enabled(!self.cli_detecting, egui::Button::new("Обнаружить снова"))
+                    .add_enabled(
+                        !self.cli_detecting,
+                        egui::Button::new(crate::i18n::tr("Обнаружить снова")),
+                    )
                     .clicked()
                 {
                     self.spawn_cli_detect();
@@ -210,15 +215,15 @@ impl ProfilesPanel {
             });
         } else {
             ui.horizontal(|ui| {
-                ui.add_sized([120., 22.], egui::Label::new("Адрес API"));
+                ui.add_sized([120., 22.], egui::Label::new(crate::i18n::tr("Адрес API")));
                 ui.add(egui::TextEdit::singleline(&mut self.base_url).desired_width(420.));
             });
             ui.horizontal(|ui| {
-                ui.add_sized([120., 22.], egui::Label::new("API-ключ"));
+                ui.add_sized([120., 22.], egui::Label::new(crate::i18n::tr("API-ключ")));
                 let hint = if tpl.needs_key {
-                    "обязательный ключ (сохранится под DPAPI)"
+                    crate::i18n::tr("обязательный ключ (сохранится под DPAPI)")
                 } else {
-                    "необязательно для локального сервера"
+                    crate::i18n::tr("необязательно для локального сервера")
                 };
                 ui.add(
                     egui::TextEdit::singleline(&mut self.api_key)
@@ -229,17 +234,17 @@ impl ProfilesPanel {
             });
         }
         ui.horizontal(|ui| {
-            ui.add_sized([120., 22.], egui::Label::new("Модель"));
+            ui.add_sized([120., 22.], egui::Label::new(crate::i18n::tr("Модель")));
             ui.add(
                 egui::TextEdit::singleline(&mut self.model)
                     .hint_text(if cli_tool.is_some() {
-                        "пусто — модель CLI по умолчанию"
+                        crate::i18n::tr("пусто — модель CLI по умолчанию")
                     } else {
-                        "оставьте пустым для автоопределения"
+                        crate::i18n::tr("оставьте пустым для автоопределения")
                     })
                     .desired_width(260.),
             );
-            ui.add_sized([70., 22.], egui::Label::new("Название"));
+            ui.add_sized([70., 22.], egui::Label::new(crate::i18n::tr("Название")));
             ui.add(
                 egui::TextEdit::singleline(&mut self.name)
                     .hint_text(tpl.label)
@@ -249,7 +254,10 @@ impl ProfilesPanel {
 
         ui.add_space(4.);
         ui.horizontal(|ui| {
-            if ui.button("2. Добавить и проверить").clicked() {
+            if ui
+                .button(crate::i18n::tr("2. Добавить и проверить"))
+                .clicked()
+            {
                 let key_opt = (!self.api_key.trim().is_empty()).then_some(self.api_key.as_str());
                 let name_opt = (!self.name.trim().is_empty()).then_some(self.name.as_str());
                 let model_opt = (!self.model.trim().is_empty()).then_some(self.model.as_str());
@@ -264,18 +272,21 @@ impl ProfilesPanel {
                     Ok(info) => {
                         self.api_key.clear();
                         self.name.clear();
-                        let _ = n.audit(&format!(
+                        let _ = n.audit(&crate::i18n::trs(format!(
                             "Добавлен профиль нейросети {} ({})",
                             info.name,
                             info.kind.label()
+                        )));
+                        self.notice = crate::i18n::trs(format!(
+                            "Профиль «{}» добавлен, идёт проверка…",
+                            info.name
                         ));
-                        self.notice = format!("Профиль «{}» добавлен, идёт проверка…", info.name);
                         let id = info.id.clone();
                         self.reload(n);
                         self.spawn_check(n.profile.clone(), id);
                     }
                     Err(e) => {
-                        self.notice = format!("Ошибка: {e:#}");
+                        self.notice = crate::i18n::trs(format!("Ошибка: {e:#}"));
                     }
                 }
             }
@@ -288,9 +299,11 @@ impl ProfilesPanel {
         self.render_mcp(ui, n);
 
         ui.separator();
-        ui.heading("Сохранённые профили");
+        ui.heading(crate::i18n::tr("Сохранённые профили"));
         if self.profiles.is_empty() {
-            ui.label("Профилей пока нет. Выберите шаблон выше, чтобы добавить нейросеть.");
+            ui.label(crate::i18n::tr(
+                "Профилей пока нет. Выберите шаблон выше, чтобы добавить нейросеть.",
+            ));
             return;
         }
 
@@ -304,7 +317,10 @@ impl ProfilesPanel {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(&p.name);
                     if p.kind.is_cli() {
-                        ui.label(format!("· {} · программа на этом ПК", p.kind.label()));
+                        ui.label(crate::i18n::trs(format!(
+                            "· {} · программа на этом ПК",
+                            p.kind.label()
+                        )));
                     } else {
                         ui.label(format!("· {} · {}", p.kind.label(), p.base_url));
                     }
@@ -320,9 +336,9 @@ impl ProfilesPanel {
                         }
                     } else {
                         let default_label = if p.kind.is_cli() {
-                            "по умолчанию"
+                            crate::i18n::tr("по умолчанию")
                         } else {
-                            "не выбрана"
+                            crate::i18n::tr("не выбрана")
                         };
                         let shown = if p.model.is_empty() {
                             default_label
@@ -345,17 +361,17 @@ impl ProfilesPanel {
                         }
                     }
                     ui.small(if p.kind.is_cli() {
-                        "по подписке"
+                        crate::i18n::tr("по подписке")
                     } else if p.has_key {
-                        "ключ: DPAPI"
+                        crate::i18n::tr("ключ: DPAPI")
                     } else {
-                        "без ключа"
+                        crate::i18n::tr("без ключа")
                     });
                 });
                 ui.horizontal_wrapped(|ui| {
                     if self.checking.get(&p.id).copied().unwrap_or(false) {
                         ui.spinner();
-                        ui.label("Проверка подключения…");
+                        ui.label(crate::i18n::tr("Проверка подключения…"));
                     } else if let Some(res) = self.checks.get(&p.id) {
                         let color = match res.status {
                             CheckStatus::Connected => Color32::LIGHT_GREEN,
@@ -363,16 +379,19 @@ impl ProfilesPanel {
                         };
                         ui.colored_label(color, &res.message);
                     } else {
-                        ui.small("Не проверялось");
+                        ui.small(crate::i18n::tr("Не проверялось"));
                     }
-                    if ui.button("Проверить").clicked() {
+                    if ui.button(crate::i18n::tr("Проверить")).clicked() {
                         to_check.push(p.id.clone());
                     }
                     let mut web = p.allow_web;
-                    if ui.checkbox(&mut web, "Разрешить веб-запросы").changed() {
+                    if ui
+                        .checkbox(&mut web, crate::i18n::tr("Разрешить веб-запросы"))
+                        .changed()
+                    {
                         to_toggle_web.push((p.id.clone(), web));
                     }
-                    if ui.button("Удалить").clicked() {
+                    if ui.button(crate::i18n::tr("Удалить")).clicked() {
                         to_delete.push((p.id.clone(), p.name.clone()));
                     }
                 });
@@ -387,21 +406,22 @@ impl ProfilesPanel {
             match profiles::update(&n.profile, &id, None, None, Some(&model), None, None) {
                 Ok(info) => {
                     let shown = if info.model.is_empty() {
-                        "по умолчанию"
+                        crate::i18n::tr("по умолчанию")
                     } else {
                         info.model.as_str()
                     };
-                    self.notice = format!("Профиль «{}»: модель {shown}", info.name);
+                    self.notice =
+                        crate::i18n::trs(format!("Профиль «{}»: модель {shown}", info.name));
                     self.reload(n);
                 }
-                Err(e) => self.notice = format!("Ошибка обновления: {e:#}"),
+                Err(e) => self.notice = crate::i18n::trs(format!("Ошибка обновления: {e:#}")),
             }
         }
         for (id, allow_web) in to_toggle_web {
             if let Err(e) =
                 profiles::update(&n.profile, &id, None, None, None, None, Some(allow_web))
             {
-                self.notice = format!("Ошибка обновления: {e:#}");
+                self.notice = crate::i18n::trs(format!("Ошибка обновления: {e:#}"));
             } else {
                 self.reload(n);
             }
@@ -410,11 +430,13 @@ impl ProfilesPanel {
             match profiles::delete(&n.profile, &id) {
                 Ok(()) => {
                     self.checks.remove(&id);
-                    let _ = n.audit(&format!("Удалён профиль нейросети {name}"));
-                    self.notice = format!("Профиль «{name}» удалён");
+                    let _ = n.audit(&crate::i18n::trs(format!(
+                        "Удалён профиль нейросети {name}"
+                    )));
+                    self.notice = crate::i18n::trs(format!("Профиль «{name}» удалён"));
                     self.reload(n);
                 }
-                Err(e) => self.notice = format!("Ошибка удаления: {e:#}"),
+                Err(e) => self.notice = crate::i18n::trs(format!("Ошибка удаления: {e:#}")),
             }
         }
     }

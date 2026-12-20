@@ -31,7 +31,7 @@ struct Host {
 impl Host {
     fn new(id: Target, s: &Stats) -> Self {
         let label = match id {
-            None => "Этот ПК".into(),
+            None => crate::i18n::tr("Этот ПК").into(),
             Some(p) => format!("{} · {}", s.host, p.addr),
         };
         Self {
@@ -228,7 +228,9 @@ fn snapshot(n: &Node, ids: Vec<Target>) -> Update {
             }
             Err(e) => errors.push(format!(
                 "{} · {e}",
-                id.map_or("Этот ПК".into(), |p| p.addr.to_string())
+                id.map_or(crate::i18n::tr("Этот ПК").into(), |p| p
+                    .addr
+                    .to_string())
             )),
         }
     }
@@ -254,7 +256,7 @@ impl Desktop {
         {
             match ole::Bridge::new(w.hwnd.get()) {
                 Ok(bridge) => self.space.bridge = Some(bridge),
-                Err(e) => self.space.message = format!("OLE недоступен · {e}"),
+                Err(e) => self.space.message = crate::i18n::trs(format!("OLE недоступен · {e}")),
             }
         }
     }
@@ -273,7 +275,7 @@ impl Desktop {
         }
     }
     fn launcher(&mut self, ui: &mut Ui, hosts: &[Host]) {
-        field(ui, "Поиск программ", &mut self.search);
+        field(ui, crate::i18n::tr("Поиск программ"), &mut self.search);
         let apps = catalog(hosts, &self.data);
         let needle = self.search.to_lowercase();
         let matches: Vec<_> = apps
@@ -317,9 +319,9 @@ impl Desktop {
                     &mut self.manual,
                     None,
                     if pin.is_some() {
-                        "По закреплению"
+                        crate::i18n::tr("По закреплению")
                     } else {
-                        "Авто"
+                        crate::i18n::tr("Авто")
                     },
                 );
                 for (h, path) in &app.locations {
@@ -337,7 +339,8 @@ impl Desktop {
                     ui.selectable_value(&mut self.manual, Some((h.id, path.to_string())), label)
                         .on_hover_text(*path);
                 }
-                if pin.is_some() && ui.button("Снять закрепление").clicked() {
+                if pin.is_some() && ui.button(crate::i18n::tr("Снять закрепление")).clicked()
+                {
                     self.pins.remove(&self.selected);
                     self.manual = None;
                 }
@@ -352,34 +355,37 @@ impl Desktop {
             };
             if let Some((h, path)) = chosen {
                 let reason = if self.manual.is_some() {
-                    "Вручную"
+                    crate::i18n::tr("Вручную")
                 } else if pin.is_some() {
-                    "Закреплено"
+                    crate::i18n::tr("Закреплено")
                 } else {
-                    "Лучший балл по профилю узла"
+                    crate::i18n::tr("Лучший балл по профилю узла")
                 };
-                ui.label(format!(
+                ui.label(crate::i18n::trs(format!(
                     "{reason} · {} · CPU {:.0}% · свободно {:.1} ГиБ",
                     h.label, h.load, h.free
-                ));
+                )));
                 ui.monospace(path);
-                if ui.button("Закрепить этот узел на сеанс").clicked() {
+                if ui
+                    .button(crate::i18n::tr("Закрепить этот узел на сеанс"))
+                    .clicked()
+                {
                     self.pins.insert(self.selected.clone(), h.id);
                     self.manual = None;
                 }
                 ui.checkbox(
                     &mut self.console,
-                    "Консоль · получить вывод и код завершения (до 60 с)",
+                    crate::i18n::tr("Консоль · получить вывод и код завершения (до 60 с)"),
                 );
-                ui.label("Аргументы по одному в строке");
+                ui.label(crate::i18n::tr("Аргументы по одному в строке"));
                 ui.text_edit_multiline(&mut self.args);
                 if h.id.is_some() {
                     ui.colored_label(
                         Color32::YELLOW,
-                        format!("Окно появится на удалённом экране {}.", h.label),
+                        crate::i18n::trs(format!("Окно появится на удалённом экране {}.", h.label)),
                     );
                 }
-                if ui.button("Запустить…").clicked() {
+                if ui.button(crate::i18n::tr("Запустить…")).clicked() {
                     let args = self.args.lines().map(String::from).collect();
                     let r = if self.console {
                         Request::Console(path.into(), args)
@@ -389,10 +395,14 @@ impl Desktop {
                     self.pending = Some(Action::Command(h.id, r));
                 }
             } else {
-                ui.label("Выбранный узел недоступен. Снимите закрепление или выберите другой.");
+                ui.label(crate::i18n::tr(
+                    "Выбранный узел недоступен. Снимите закрепление или выберите другой.",
+                ));
             }
         } else {
-            ui.label("Выберите программу из списка. Для новых узлов обновите данные.");
+            ui.label(crate::i18n::tr(
+                "Выберите программу из списка. Для новых узлов обновите данные.",
+            ));
         }
         if !self.output.is_empty() {
             ui.separator();
@@ -400,9 +410,15 @@ impl Desktop {
         }
     }
     fn processes(&mut self, ui: &mut Ui, hosts: &[Host]) {
-        field(ui, "Фильтр", &mut self.filter);
+        field(ui, crate::i18n::tr("Фильтр"), &mut self.filter);
         ui.horizontal(|ui| {
-            for (i, title) in ["Устройство", "PID", "Процесс"].into_iter().enumerate()
+            for (i, title) in [
+                crate::i18n::tr("Устройство"),
+                "PID",
+                crate::i18n::tr("Процесс"),
+            ]
+            .into_iter()
+            .enumerate()
             {
                 if ui
                     .selectable_label(
@@ -427,15 +443,15 @@ impl Desktop {
         });
         let rows = processes(hosts, &self.data, &self.filter, self.sort, self.reverse);
         egui::Grid::new("proc").striped(true).show(ui, |ui| {
-            ui.strong("Устройство");
+            ui.strong(crate::i18n::tr("Устройство"));
             ui.strong("PID");
-            ui.strong("Процесс");
+            ui.strong(crate::i18n::tr("Процесс"));
             ui.end_row();
             for (h, p) in rows {
                 ui.label(&h.label);
                 ui.monospace(p.0.to_string());
                 ui.label(&p.2);
-                if ui.small_button("Остановить…").clicked() {
+                if ui.small_button(crate::i18n::tr("Остановить…")).clicked() {
                     self.pending = Some(Action::Command(h.id, Request::Stop(p.clone())))
                 }
                 ui.end_row();
@@ -469,13 +485,13 @@ impl Desktop {
         });
         ui.horizontal(|ui| {
             ui.text_edit_singleline(&mut self.address);
-            if ui.button("Открыть").clicked() {
+            if ui.button(crate::i18n::tr("Открыть")).clicked() {
                 match parse_path(&self.address) {
                     Ok((host, path)) => {
                         if let Some(h) = hosts.iter().find(|h| h.label == host) {
                             open = Some((h.id, path.into()))
                         } else {
-                            *status = "Устройство недоступно".into()
+                            *status = crate::i18n::tr("Устройство недоступно").into()
                         }
                     }
                     Err(e) => *status = e.to_string(),
@@ -486,8 +502,11 @@ impl Desktop {
             let label = hosts
                 .iter()
                 .find(|h| h.id == item.host)
-                .map_or("нет связи", |h| h.label.as_str());
-            ui.label(format!("В буфере · {label}:{}", item.path));
+                .map_or(crate::i18n::tr("нет связи"), |h| h.label.as_str());
+            ui.label(crate::i18n::trs(format!(
+                "В буфере · {label}:{}",
+                item.path
+            )));
         }
         if let Some((id, path, rows)) = &self.folder
             && let Some(h) = hosts.iter().find(|h| h.id == *id)
@@ -495,18 +514,18 @@ impl Desktop {
             ui.monospace(format!("{}:{path}", h.label));
             ui.horizontal(|ui| {
                 if let Some(parent) = Path::new(path).parent()
-                    && ui.button("Вверх").clicked()
+                    && ui.button(crate::i18n::tr("Вверх")).clicked()
                 {
                     open = Some((*id, parent.display().to_string()));
                 }
-                if ui.button("Обновить папку").clicked() {
+                if ui.button(crate::i18n::tr("Обновить папку")).clicked() {
                     open = Some((*id, path.clone()));
                 }
                 if let Some(item) = &self.clipboard
                     && hosts.iter().any(|h| h.id == item.host)
                     && let Some(name) = Path::new(&item.path).file_name()
                     && !name.to_string_lossy().contains(':')
-                    && ui.button("Вставить сюда…").clicked()
+                    && ui.button(crate::i18n::tr("Вставить сюда…")).clicked()
                 {
                     self.pending = Some(Action::Paste(
                         item.clone(),
@@ -525,14 +544,14 @@ impl Desktop {
                             continue;
                         }
                         ui.horizontal(|ui| {
-                            if ui.small_button("Копировать").clicked() {
+                            if ui.small_button(crate::i18n::tr("Копировать")).clicked() {
                                 self.clipboard = Some(Item {
                                     host: *id,
                                     path: child.clone(),
                                     dir: *dir,
                                 });
                             }
-                            if ui.small_button("В корзину…").clicked() {
+                            if ui.small_button(crate::i18n::tr("В корзину…")).clicked() {
                                 self.pending =
                                     Some(Action::Command(*id, Request::Recycle(child.clone())))
                             }
@@ -578,7 +597,7 @@ impl App {
     fn refresh_desktop(&mut self) {
         let ids = self.hosts().iter().map(|h| h.id).collect();
         self.background(move |n| Ok(Event::Desktop(snapshot(&n, ids))));
-        self.status = "Обновляю программы, диски и процессы…".into();
+        self.status = crate::i18n::tr("Обновляю программы, диски и процессы…").into();
     }
     pub(super) fn enter_desktop(&mut self, ctx: &egui::Context) {
         self.desk.active = true;
@@ -590,8 +609,8 @@ impl App {
     }
     fn confirm_desktop(&mut self, ui: &mut Ui, hosts: &[Host], action: Action) {
         let label = |id| hosts.iter().find(|h| h.id == id).map(|h| h.label.as_str());
-        ui.heading("Подтверждение");
-        if ui.button("Отмена").clicked() {
+        ui.heading(crate::i18n::tr("Подтверждение"));
+        if ui.button(crate::i18n::tr("Отмена")).clicked() {
             self.desk.pending = None;
             return;
         }
@@ -599,29 +618,32 @@ impl App {
             Action::Command(id, _) | Action::Paste(_, id, _) => *id,
         };
         let Some(name) = label(id) else {
-            ui.label("Узел недоступен");
+            ui.label(crate::i18n::tr("Узел недоступен"));
             return;
         };
         ui.strong(name);
         match &action {
             Action::Command(_, r) => {
                 if id.is_some() && matches!(r, Request::Run(..) | Request::Console(..)) {
-                    ui.colored_label(Color32::YELLOW, "Окно программы будет на удалённом ПК.");
+                    ui.colored_label(
+                        Color32::YELLOW,
+                        crate::i18n::tr("Окно программы будет на удалённом ПК."),
+                    );
                 }
                 ui.monospace(format!("{r:?}"));
             }
             Action::Paste(item, _, dst) => {
                 let Some(src) = label(item.host) else {
-                    ui.label("Источник недоступен");
+                    ui.label(crate::i18n::tr("Источник недоступен"));
                     return;
                 };
-                ui.label(format!(
+                ui.label(crate::i18n::trs(format!(
                     "Скопировать без перезаписи\n{src}:{}\n→ {name}:{dst}",
                     item.path
-                ));
+                )));
             }
         }
-        if ui.button("Подтвердить").clicked() {
+        if ui.button(crate::i18n::tr("Подтвердить")).clicked() {
             self.desk.pending = None;
             let progress = self.desk.progress.clone();
             *progress.lock().unwrap() = Default::default();
@@ -643,7 +665,9 @@ impl App {
                     Reply::Ok(s) => Update::Status(s),
                     Reply::Output(s) => Update::Output(format!(
                         "{id_label}\n{s}",
-                        id_label = id.map_or("Этот ПК".into(), |p| p.addr.to_string())
+                        id_label = id.map_or(crate::i18n::tr("Этот ПК").into(), |p| p
+                            .addr
+                            .to_string())
                     )),
                     _ => bail!("Неожиданный ответ"),
                 }))
@@ -659,12 +683,15 @@ impl App {
         egui::TopBottomPanel::bottom("taskbar").show(ctx, |ui| {
             ui.add_space(5.);
             ui.horizontal_wrapped(|ui| {
-                if ui.button("В окно · Esc").clicked() {
+                if ui.button(crate::i18n::tr("В окно · Esc")).clicked() {
                     exit = true
                 }
                 self.desk.space.bar(ui, &mut self.desk.tab, &hosts);
                 ui.menu_button(format!("●  {online}/{}", self.remotes.len()), |ui| {
-                    ui.colored_label(Color32::LIGHT_GREEN, format!("Этот ПК · {}", n.name));
+                    ui.colored_label(
+                        Color32::LIGHT_GREEN,
+                        crate::i18n::trs(format!("Этот ПК · {}", n.name)),
+                    );
                     for r in &self.remotes {
                         ui.colored_label(
                             if r.online {
@@ -676,9 +703,9 @@ impl App {
                                 "{} · {} · {}",
                                 r.peer.addr,
                                 if r.online {
-                                    "на связи"
+                                    crate::i18n::tr("на связи")
                                 } else {
-                                    "нет связи"
+                                    crate::i18n::tr("нет связи")
                                 },
                                 r.access
                             ),
@@ -708,10 +735,11 @@ impl App {
         egui::TopBottomPanel::top("desktop_header").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.heading("OnePC Plus");
+                crate::i18n::picker(ui);
                 if ui
                     .add_enabled(
                         !self.busy && self.desk.pending.is_none(),
-                        egui::Button::new("Обновить данные"),
+                        egui::Button::new(crate::i18n::tr("Обновить данные")),
                     )
                     .clicked()
                 {
@@ -727,10 +755,10 @@ impl App {
                         egui::ProgressBar::new(
                             (i as f32 + done as f32 / size.max(1) as f32) / total as f32,
                         )
-                        .text(format!(
+                        .text(crate::i18n::trs(format!(
                             "Объект {} из {total} · {done} / {size} байт",
                             i + 1
-                        )),
+                        ))),
                     );
                 } else {
                     ui.spinner();
@@ -773,7 +801,9 @@ impl App {
                         return;
                     }
                     if self.desk.tab == 3 {
-                        ui.strong("Суммарные ресурсы отдельных машин. У каждой свои CPU и память.");
+                        ui.strong(crate::i18n::tr(
+                            "Суммарные ресурсы отдельных машин. У каждой свои CPU и память.",
+                        ));
                         let tab = self.tab;
                         self.tab = 1;
                         self.content(ui, n);

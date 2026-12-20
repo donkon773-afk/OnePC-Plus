@@ -114,7 +114,8 @@ impl Node {
             .truncate(false)
             .write(true)
             .open(profile.join("node.lock"))?;
-        lock.try_lock().context("Профиль уже открыт")?;
+        lock.try_lock()
+            .context(crate::i18n::tr("Профиль уже открыт"))?;
         let settings = Settings::open(profile)?;
         let grants = settings
             .incoming
@@ -153,7 +154,7 @@ impl Node {
             profile: profile.to_owned(),
             tool: Mutex::default(),
         });
-        node.audit(&format!("Старт {addr}"))?;
+        node.audit(&crate::i18n::trs(format!("Старт {addr}")))?;
         crate::integration_http::start_server(&node)?;
         // Общий результат замера скорости: Meter его читает, а отдельный поток
         // меряет (один раз при старте, если кэш протух, и далее не чаще раза в
@@ -209,7 +210,7 @@ impl Node {
                             n.active.fetch_add(1, Ordering::Relaxed);
                             thread::spawn(move || {
                                 if let Err(e) = n.accept(s, a) {
-                                    let _ = n.audit(&format!("{a} ошибка {e}"));
+                                    let _ = n.audit(&crate::i18n::trs(format!("{a} ошибка {e}")));
                                 }
                                 n.active.fetch_sub(1, Ordering::Relaxed);
                             });
@@ -332,10 +333,10 @@ impl Node {
         self.integration.remotes.lock().unwrap().remove(&key);
         self.agent.clear_remote_activity(key);
         self.prompts.lock().unwrap().retain(|q| q.key != key);
-        let log = self.audit(&format!("Отзыв {}", code(&key)));
-        update
-            .save(&self.profile)
-            .context("Отзыв не записан на диск. Повторите перед выходом")?;
+        let log = self.audit(&crate::i18n::trs(format!("Отзыв {}", code(&key))));
+        update.save(&self.profile).context(crate::i18n::tr(
+            "Отзыв не записан на диск. Повторите перед выходом",
+        ))?;
         *s = update;
         drop(s);
         self.integration.emit(
@@ -376,21 +377,32 @@ impl Node {
     }
     pub(crate) fn describe(r: &Request) -> String {
         match r {
-            Request::Control(w, o) => {
-                format!("Управление окном PID {} · системный ввод {}", w.pid, o.full)
+            Request::Control(w, o) => crate::i18n::trs(format!(
+                "Управление окном PID {} · системный ввод {}",
+                w.pid, o.full
+            )),
+            Request::Stream(t, o, _) => crate::i18n::trs(format!(
+                "Видеосеанс · {} · системный ввод {}",
+                t.label(),
+                o.full
+            )),
+            Request::Batch(_) => crate::i18n::tr("Очередь расчётов").into(),
+            Request::Icons(paths) => crate::i18n::trs(format!("Значки · {} объектов", paths.len())),
+            Request::Restore(path) => crate::i18n::trs(format!("Восстановить из корзины {path:?}")),
+            Request::Recycle(path) => crate::i18n::trs(format!("Переместить в корзину {path:?}")),
+            Request::Rename(path, name) => {
+                crate::i18n::trs(format!("Переименовать {path:?} в {name:?}"))
             }
-            Request::Stream(t, o, _) => {
-                format!("Видеосеанс · {} · системный ввод {}", t.label(), o.full)
+            Request::Shortcut(path, target) => {
+                crate::i18n::trs(format!("Создать ярлык {path:?} → {target:?}"))
             }
-            Request::Batch(_) => "Очередь расчётов".into(),
-            Request::Icons(paths) => format!("Значки · {} объектов", paths.len()),
-            Request::Restore(path) => format!("Восстановить из корзины {path:?}"),
-            Request::Recycle(path) => format!("Переместить в корзину {path:?}"),
-            Request::Rename(path, name) => format!("Переименовать {path:?} в {name:?}"),
-            Request::Shortcut(path, target) => format!("Создать ярлык {path:?} → {target:?}"),
-            Request::OpenFile(path) => format!("Открыть файл в Windows {path:?}"),
-            Request::Console(exe, args) => format!("Console({exe:?}, {} арг.)", args.len()),
-            Request::Run(exe, args) => format!("Run({exe:?}, {} арг.)", args.len()),
+            Request::OpenFile(path) => crate::i18n::trs(format!("Открыть файл в Windows {path:?}")),
+            Request::Console(exe, args) => {
+                crate::i18n::trs(format!("Console({exe:?}, {} арг.)", args.len()))
+            }
+            Request::Run(exe, args) => {
+                crate::i18n::trs(format!("Run({exe:?}, {} арг.)", args.len()))
+            }
             Request::LinkState => "LinkState".into(),
             Request::LinkStartAgent(mode, wait) => {
                 format!("LinkStartAgent({mode:?}, wait={wait}s)")
@@ -404,7 +416,7 @@ impl Node {
                 command.chars().take(80).collect::<String>()
             ),
             Request::AgentWriteFile { path, content, .. } => {
-                format!("AgentWriteFile({path:?}, {} байт)", content.len())
+                crate::i18n::trs(format!("AgentWriteFile({path:?}, {} байт)", content.len()))
             }
             Request::AgentEditFile { path, .. } => format!("AgentEditFile({path:?})"),
             Request::AgentSearch { path, pattern, .. } => {
@@ -427,65 +439,65 @@ impl Node {
                     addr: Addr::new(source.parse()?, *port),
                 };
                 let warning = if self.changed(peer, name) {
-                    "ВНИМАНИЕ! Ключ знакомого устройства изменился. Проверьте замену на втором ПК. Старые права отзовите отдельно.\n"
+                    crate::i18n::tr("ВНИМАНИЕ! Ключ знакомого устройства изменился. Проверьте замену на втором ПК. Старые права отзовите отдельно.\n")
                 } else {
                     ""
                 };
-                format!(
+                crate::i18n::trs(format!(
                     "{warning}ПК {name} ({source}:{port}) хочет подключиться. Разрешайте только свой ожидаемый запрос."
-                )
+                ))
             }
-            Request::Control(w, o) => format!(
+            Request::Control(w, o) => crate::i18n::trs(format!(
                 "ОТДЕЛЬНОЕ РАЗРЕШЕНИЕ · показ окна · {} до отключения (Ctrl+Alt+F10)\n{w:?}",
                 if o.game {
-                    "ПОЛНОЕ УПРАВЛЕНИЕ: системные мышь и клавиатура · игровой режим"
+                    crate::i18n::tr("ПОЛНОЕ УПРАВЛЕНИЕ: системные мышь и клавиатура · игровой режим")
                 } else if o.full {
-                    "ПОЛНОЕ УПРАВЛЕНИЕ: системные мышь и клавиатура"
+                    crate::i18n::tr("ПОЛНОЕ УПРАВЛЕНИЕ: системные мышь и клавиатура")
                 } else {
-                    "мягкое управление"
+                    crate::i18n::tr("мягкое управление")
                 }
-            ),
-            Request::Unified => "Первое включение единого компьютера. Разрешить этому ПК задать пароль пары? С этим паролем будут доступны обмен текстом, передача новых файлов в Inbox, создание папок и список окон без отдельных запросов.".into(),
-            Request::Monitors => "Показать список мониторов без доступа к изображению".into(),
-            Request::Stream(t,o,_) => format!("ОТДЕЛЬНОЕ РАЗРЕШЕНИЕ · {} · {} · остановка Ctrl+Alt+F10{}",
-                t.label(), if o.full {"ПОЛНОЕ УПРАВЛЕНИЕ · SendInput, мышь и клавиатура"}else{"мягкое управление"},
-                if t.is_desktop(){" · весь монитор и обмен текстом буфера в обе стороны по команде. В едином режиме доступны системные сочетания."}else{""}),
-            Request::Windows => "Показать список заголовков доступных окон (без управления)".into(),
-            Request::Batch(plan) => format!(
+            )),
+            Request::Unified => crate::i18n::tr("Первое включение единого компьютера. Разрешить этому ПК задать пароль пары? С этим паролем будут доступны обмен текстом, передача новых файлов в Inbox, создание папок и список окон без отдельных запросов.").into(),
+            Request::Monitors => crate::i18n::tr("Показать список мониторов без доступа к изображению").into(),
+            Request::Stream(t,o,_) => crate::i18n::trs(format!("ОТДЕЛЬНОЕ РАЗРЕШЕНИЕ · {} · {} · остановка Ctrl+Alt+F10{}",
+                t.label(), if o.full {crate::i18n::tr("ПОЛНОЕ УПРАВЛЕНИЕ · SendInput, мышь и клавиатура")}else{crate::i18n::tr("мягкое управление")},
+                if t.is_desktop(){crate::i18n::tr(" · весь монитор и обмен текстом буфера в обе стороны по команде. В едином режиме доступны системные сочетания.")}else{""})),
+            Request::Windows => crate::i18n::tr("Показать список заголовков доступных окон (без управления)").into(),
+            Request::Batch(plan) => crate::i18n::trs(format!(
                 "Разрешить обработку очереди до отключения? Только доверенные данные и программы.\n{plan:?}"
-            ),
-            Request::LinkDeploy(spec) => format!(
+            )),
+            Request::LinkDeploy(spec) => crate::i18n::trs(format!(
                 "Установить/обновить BlackFox Link (действие: {}, канал: {}, версия: {})? Пакет будет проверен подписью владельца Ed25519.",
                 spec.action,
                 spec.channel,
-                spec.target_version.as_deref().unwrap_or("последняя")
-            ),
+                spec.target_version.as_deref().unwrap_or(crate::i18n::tr("последняя"))
+            )),
             Request::AgentShell {
                 shell,
                 command,
                 cwd,
                 ..
-            } => format!(
+            } => crate::i18n::trs(format!(
                 "Агент · выполнить команду ({shell}){}\n{}",
                 cwd.as_deref()
-                    .map(|d| format!(" в {d}"))
+                    .map(|d| crate::i18n::trs(format!(" в {d}")))
                     .unwrap_or_default(),
                 command.chars().take(400).collect::<String>()
-            ),
+            )),
             Request::AgentWriteFile {
                 path,
                 content,
                 overwrite,
                 ..
-            } => format!(
+            } => crate::i18n::trs(format!(
                 "Агент · записать файл {path} ({} байт, перезапись: {overwrite}). Будет создана резервная копия.",
                 content.len()
-            ),
-            Request::AgentEditFile { path, .. } => format!(
+            )),
+            Request::AgentEditFile { path, .. } => crate::i18n::trs(format!(
                 "Агент · отредактировать файл {path}. Будет создана резервная копия."
-            ),
+            )),
             Request::AgentRollback { backup_id } => {
-                format!("Агент · откатить файл из резервной копии {backup_id}")
+                crate::i18n::trs(format!("Агент · откатить файл из резервной копии {backup_id}"))
             }
             Request::Restore(_) | Request::OpenFile(_) | Request::Recycle(_) | Request::Rename(..) | Request::Shortcut(..) => Self::describe(r),
             _ => format!("{r:?}"),
@@ -502,7 +514,7 @@ impl Node {
         });
         drop(queue);
         rx.recv_timeout(Duration::from_secs(75))?
-            .context("Отклонено владельцем")
+            .context(crate::i18n::tr("Отклонено владельцем"))
     }
     pub(crate) fn serve(&self, c: &mut Channel, addr: Addr) -> Result<()> {
         let key = c.peer;
@@ -636,7 +648,10 @@ impl Node {
                     };
                     authorized()?;
                     if let Request::Stream(t, o, udp) = r {
-                        self.audit(&format!("{label} · разрешено · {}", t.label()))?;
+                        self.audit(&crate::i18n::trs(format!(
+                            "{label} · разрешено · {}",
+                            t.label()
+                        )))?;
                         return video::serve(&self.id, c, t, o, udp, mode.is_some(), authorized);
                     }
                     return Ok(Reply::Monitors(video::desktop::list()?));
@@ -656,10 +671,10 @@ impl Node {
                     return match r {
                         Request::Windows => Ok(Reply::Windows(crate::capture::list())),
                         Request::Control(w, o) => {
-                            self.audit(&format!(
+                            self.audit(&crate::i18n::trs(format!(
                                 "{label} · разрешено управление окном PID {}",
                                 w.pid
-                            ))?;
+                            )))?;
                             crate::capture::serve(c, w, o, check)
                         }
                         Request::Batch(plan) => crate::pool::serve(self, c, plan, check),
@@ -674,7 +689,7 @@ impl Node {
                     .lock()
                     .unwrap()
                     .clone()
-                    .context("Внешняя команда не настроена")?;
+                    .context(crate::i18n::tr("Внешняя команда не настроена"))?;
                 let path = checked(&exe)?;
                 ensure!(
                     path.is_file()
@@ -690,7 +705,7 @@ impl Node {
                 self.audit(&format!("{label} {} + input.bin", Self::describe(&run)))?;
                 self.ask(
                     key,
-                    format!("{addr} · файл {size} байт последним аргументом"),
+                    crate::i18n::trs(format!("{addr} · файл {size} байт последним аргументом")),
                     &run,
                 )?;
                 check()?;
@@ -738,15 +753,15 @@ impl Node {
             {
                 if self.agent_trusted(key) {
                     let kind = match &r {
-                        Request::AgentShell { .. } => "команда",
-                        Request::AgentWriteFile { .. } => "запись файла",
-                        Request::AgentEditFile { .. } => "правка файла",
-                        _ => "откат правки",
+                        Request::AgentShell { .. } => crate::i18n::tr("команда"),
+                        Request::AgentWriteFile { .. } => crate::i18n::tr("запись файла"),
+                        Request::AgentEditFile { .. } => crate::i18n::tr("правка файла"),
+                        _ => crate::i18n::tr("откат правки"),
                     };
-                    self.audit(&format!(
+                    self.audit(&crate::i18n::trs(format!(
                         "{} агент · {kind} без подтверждения (доверенная пара)",
                         code(&key)
-                    ))?;
+                    )))?;
                 } else {
                     self.ask(key, addr.to_string(), &r)?;
                 }
@@ -786,9 +801,9 @@ impl Node {
                     exe: exe.clone(),
                     args: args.clone(),
                 })? {
-                    crate::service::BrokerReply::Started(pid) => {
-                        Ok(Reply::Ok(format!("PID {pid} · администратор (служба)")))
-                    }
+                    crate::service::BrokerReply::Started(pid) => Ok(Reply::Ok(crate::i18n::trs(
+                        format!("PID {pid} · администратор (служба)"),
+                    ))),
                     other => bail!("Неожиданный ответ службы: {other:?}"),
                 };
             }
@@ -797,7 +812,7 @@ impl Node {
         let reply = result.unwrap_or_else(|e| Reply::Error(e.to_string()));
         if !polling {
             let status = match &reply {
-                Reply::Error(e) => format!("отказ {e}"),
+                Reply::Error(e) => crate::i18n::trs(format!("отказ {e}")),
                 Reply::Ok(s) => s.clone(),
                 _ => "OK".into(),
             };

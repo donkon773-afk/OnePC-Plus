@@ -132,7 +132,7 @@ impl Node {
         let port = self.id.addr.port();
         if !ip.is_loopback() {
             if let Err(e) = udp.join_multicast_v4(&GROUP, &ip) {
-                let _ = self.audit(&format!("Поиск {ip}: {e}"));
+                let _ = self.audit(&crate::i18n::trs(format!("Поиск {ip}: {e}")));
             }
             let weak = Arc::downgrade(self);
             thread::spawn(move || {
@@ -141,7 +141,7 @@ impl Node {
                         break;
                     }
                     if let Err(e) = n.search(ip, prefix, port) {
-                        let _ = n.audit(&format!("Поиск {ip}: {e}"));
+                        let _ = n.audit(&crate::i18n::trs(format!("Поиск {ip}: {e}")));
                     }
                     drop(n);
                     thread::sleep(Duration::from_secs(3));

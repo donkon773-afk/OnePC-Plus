@@ -37,12 +37,12 @@ pub fn prepare(name: &str, bytes: Vec<u8>) -> Result<Prepared> {
         return Ok(Prepared {
             name: name.to_string(),
             mime: "image/png",
-            text: Some(format!(
+            text: Some(crate::i18n::trs(format!(
                 "Изображение PNG {}×{} px, {} байт (передано как файл)",
                 w,
                 h,
                 bytes.len()
-            )),
+            ))),
             bytes,
         });
     }
@@ -51,12 +51,12 @@ pub fn prepare(name: &str, bytes: Vec<u8>) -> Result<Prepared> {
         return Ok(Prepared {
             name: name.to_string(),
             mime: "image/jpeg",
-            text: Some(format!(
+            text: Some(crate::i18n::trs(format!(
                 "Изображение JPEG {}×{} px, {} байт (передано как файл)",
                 w,
                 h,
                 bytes.len()
-            )),
+            ))),
             bytes,
         });
     }
@@ -85,7 +85,7 @@ pub fn prepare(name: &str, bytes: Vec<u8>) -> Result<Prepared> {
         };
     }
     if ext == "csv" || ext == "tsv" {
-        let text = decode_text(&bytes).context("CSV не в UTF-8/UTF-16")?;
+        let text = decode_text(&bytes).context(crate::i18n::tr("CSV не в UTF-8/UTF-16"))?;
         ensure!(
             bytes.len() <= MAX_TEXT_BYTES,
             "вложение «{name}» больше 1 МиБ ({} байт)",
@@ -128,20 +128,21 @@ pub fn prepare(name: &str, bytes: Vec<u8>) -> Result<Prepared> {
 /// Вставка из буфера обмена: сначала картинка (в PNG), затем текст.
 /// `Ok(None)` — в буфере нет ни картинки, ни текста.
 pub fn from_clipboard() -> Result<Option<Prepared>> {
-    let mut cb = arboard::Clipboard::new().context("буфер обмена недоступен")?;
+    let mut cb = arboard::Clipboard::new().context(crate::i18n::tr("буфер обмена недоступен"))?;
     if let Ok(img) = cb.get_image() {
         let w = img.width as u32;
         let h = img.height as u32;
-        let png = encode_png_rgba(&img.bytes, w, h).context("кодирование PNG из буфера обмена")?;
+        let png = encode_png_rgba(&img.bytes, w, h)
+            .context(crate::i18n::tr("кодирование PNG из буфера обмена"))?;
         return Ok(Some(Prepared {
             name: "clipboard.png".to_string(),
             mime: "image/png",
-            text: Some(format!(
+            text: Some(crate::i18n::trs(format!(
                 "Изображение PNG из буфера обмена {}×{} px, {} байт",
                 w,
                 h,
                 png.len()
-            )),
+            ))),
             bytes: png,
         }));
     }
@@ -339,7 +340,10 @@ fn rows_to_markdown(rows: &[Vec<String>], max_rows: usize) -> String {
         }
     }
     if rows.len() > max_rows {
-        out.push_str(&format!("… всего строк: {}\n", rows.len()));
+        out.push_str(&crate::i18n::trs(format!(
+            "… всего строк: {}\n",
+            rows.len()
+        )));
     }
     out
 }
@@ -361,7 +365,7 @@ fn zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
             break;
         }
     }
-    let eocd = eocd.context("нет End of Central Directory")?;
+    let eocd = eocd.context(crate::i18n::tr("нет End of Central Directory"))?;
     ensure!(bytes.len() >= eocd + 22, "EOCD обрезан");
     let count = u16::from_le_bytes([bytes[eocd + 10], bytes[eocd + 11]]) as usize;
     let cd_off = u32::from_le_bytes(bytes[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
@@ -591,7 +595,7 @@ fn parse_sheet(xml: &str, shared: &[String]) -> Vec<Vec<String>> {
 }
 
 fn xlsx_to_markdown(bytes: &[u8]) -> Result<String> {
-    let entries = zip_entries(bytes).context("чтение xlsx (zip)")?;
+    let entries = zip_entries(bytes).context(crate::i18n::tr("чтение xlsx (zip)"))?;
     let get = |name: &str| {
         entries
             .iter()
@@ -610,8 +614,8 @@ fn xlsx_to_markdown(bytes: &[u8]) -> Result<String> {
                 .find(|(n, _)| n.starts_with("xl/worksheets/") && n.ends_with(".xml"))
                 .map(|(n, _)| n.clone())
         })
-        .context("в xlsx нет листа")?;
-    let sheet_xml = get(&sheet_name).context("чтение листа")?;
+        .context(crate::i18n::tr("в xlsx нет листа"))?;
+    let sheet_xml = get(&sheet_name).context(crate::i18n::tr("чтение листа"))?;
     let sheet_xml = String::from_utf8_lossy(&sheet_xml).to_string();
     let rows = parse_sheet(&sheet_xml, &shared);
     ensure!(!rows.is_empty(), "лист пуст");

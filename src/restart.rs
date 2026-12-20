@@ -51,7 +51,7 @@ pub fn restore(app: &mut App) -> Result<()> {
                 .interfaces
                 .iter()
                 .position(|v| v.0 == ip)
-                .context("Нет выбранного интерфейса")?
+                .context(crate::i18n::tr("Нет выбранного интерфейса"))?
                 + 1;
         }
     }
@@ -61,7 +61,7 @@ pub fn ready(n: &Node) -> Result<()> {
     if let Ok(token) = env::var(TOKEN) {
         ensure!(token.len() == 32 && token.bytes().all(|c| c.is_ascii_hexdigit()));
         ensure!(env::var(RESULT)? == VERSION);
-        let msg = format!("Обновлено до {VERSION}");
+        let msg = crate::i18n::trs(format!("Обновлено до {VERSION}"));
         n.audit(&msg)?;
         n.updates.report(msg);
         fs::File::create_new(n.profile.join(format!("ready-{token}")))?;
@@ -72,7 +72,9 @@ pub fn ready(n: &Node) -> Result<()> {
 }
 
 fn staged(exe: &Path, data: &[u8]) -> Result<tempfile::TempPath> {
-    let mut f = tempfile::NamedTempFile::new_in(exe.parent().context("Нет каталога EXE")?)?;
+    let mut f = tempfile::NamedTempFile::new_in(
+        exe.parent().context(crate::i18n::tr("Нет каталога EXE"))?,
+    )?;
     f.write_all(data)?;
     f.as_file().sync_all()?;
     Ok(f.into_temp_path())
@@ -112,7 +114,7 @@ pub(crate) fn replace(
         start()
     })();
     if let Err(e) = result {
-        fs::rename(&old, exe).context("Не удалось восстановить .old")?;
+        fs::rename(&old, exe).context(crate::i18n::tr("Не удалось восстановить .old"))?;
         if signed {
             fs::rename(old_sig, sig)?;
         } else if sig.exists() {
@@ -174,7 +176,9 @@ pub fn finish() -> Result<()> {
         })
     };
     if let Err(e) = result {
-        let msg = format!("Сбой обновления до {version} · {e:#} · возврат к {VERSION}");
+        let msg = crate::i18n::trs(format!(
+            "Сбой обновления до {version} · {e:#} · возврат к {VERSION}"
+        ));
         let _ = fs::write(r.profile.join("failed.version"), version);
         if let Ok(mut f) = fs::OpenOptions::new()
             .append(true)

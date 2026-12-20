@@ -130,7 +130,7 @@ fn call_at(pipe: &str, req: &BrokerRequest) -> Result<BrokerReply> {
             Err(e) if e.raw_os_error() == Some(2) && Instant::now() < deadline => {
                 thread::sleep(Duration::from_millis(50))
             }
-            Err(e) => return Err(e).context("Служба OnePC Plus Node недоступна"),
+            Err(e) => return Err(e).context(crate::i18n::tr("Служба OnePC Plus Node недоступна")),
         }
     };
     send(&mut file, req)?;
@@ -209,7 +209,9 @@ fn serve_pipe(pipe: &str, stop: &AtomicBool, verify: &Verify) -> Result<()> {
         }
         let reply = (|| -> Result<BrokerReply> {
             let image = image_of(pid)?;
-            verify(&image).context("Клиент брокера не является доверенным OnePC Plus")?;
+            verify(&image).context(crate::i18n::tr(
+                "Клиент брокера не является доверенным OnePC Plus",
+            ))?;
             let req: BrokerRequest = recv(&mut file)?;
             handle(pid, req)
         })()
@@ -249,7 +251,7 @@ fn trusted(image: &Path) -> Result<()> {
     }
     let sig = image.with_extension("exe.sig");
     let manifest: crate::release::Manifest =
-        serde_json::from_slice(&fs::read(&sig).context("Нет подписи .exe.sig")?)?;
+        serde_json::from_slice(&fs::read(&sig).context(crate::i18n::tr("Нет подписи .exe.sig"))?)?;
     manifest.verify(crate::release::PUBLIC)?;
     manifest.check(&fs::read(image)?)?;
     Ok(())
@@ -479,7 +481,7 @@ pub fn installed() -> bool {
 }
 
 pub fn install_dir() -> Result<PathBuf> {
-    let base = std::env::var_os("ProgramFiles").context("Нет %ProgramFiles%")?;
+    let base = std::env::var_os("ProgramFiles").context(crate::i18n::tr("Нет %ProgramFiles%"))?;
     Ok(PathBuf::from(base).join("OnePC Plus"))
 }
 
@@ -510,7 +512,7 @@ fn install(autostart_ui: bool) -> Result<()> {
     fs::create_dir_all(&dir)?;
     let src = std::env::current_exe()?;
     let dst = dir.join("onepc-plus.exe");
-    fs::copy(&src, &dst).context("Копирование EXE в Program Files")?;
+    fs::copy(&src, &dst).context(crate::i18n::tr("Копирование EXE в Program Files"))?;
     let sig = src.with_extension("exe.sig");
     if sig.is_file() {
         fs::copy(&sig, dst.with_extension("exe.sig"))?;
@@ -545,9 +547,9 @@ fn install(autostart_ui: bool) -> Result<()> {
         std::io::Error::last_os_error()
     );
     let s = Sc(h);
-    let mut text = wide(
+    let mut text = wide(crate::i18n::tr(
         "Узел OnePC Plus: режим единого компьютера. Удаление: onepc-plus.exe --uninstall-service",
-    );
+    ));
     let desc = SERVICE_DESCRIPTIONW {
         lpDescription: text.as_mut_ptr(),
     };

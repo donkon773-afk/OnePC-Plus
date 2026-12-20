@@ -14,7 +14,10 @@ pub fn query(node: &Node, peer: Target, r: Request) -> Result<Reply> {
     if let Some(p) = peer {
         return node.call(p, r, "");
     }
-    node.audit(&format!("Локально {}", Node::describe(&r)))?;
+    node.audit(&crate::i18n::trs(format!(
+        "Локально {}",
+        Node::describe(&r)
+    )))?;
     standalone(r, || Ok(()))
 }
 
@@ -36,7 +39,7 @@ pub fn transfer(
     progress: impl Fn(usize, usize, u64, u64),
 ) -> Result<Reply> {
     ensure!(!src.is_empty() && !dst.is_empty(), "Нужны оба пути");
-    node.audit(&format!("Копирование {src:?} → {dst:?}"))?;
+    node.audit(&crate::i18n::trs(format!("Копирование {src:?} → {dst:?}")))?;
     let mut plan = vec![(src, dst, folder, 0usize)];
     let mut index = 0;
     while index < plan.len() {
@@ -51,7 +54,9 @@ pub fn transfer(
         };
         for (child, folder) in rows {
             let path = Path::new(&child);
-            let name = path.file_name().context("Некорректное имя файла")?;
+            let name = path
+                .file_name()
+                .context(crate::i18n::tr("Некорректное имя файла"))?;
             ensure!(
                 path.parent() == Some(Path::new(&a)) && !name.to_string_lossy().contains(':'),
                 "Недопустимый дочерний путь"
@@ -80,10 +85,10 @@ pub fn transfer(
                     // напрямую B↔C, если они сопряжены. Старый узел — прежний путь.
                     match crate::cas_net::copy(node, (q, a.clone()), (p, b.clone()), tick) {
                         Ok(done) => {
-                            node.audit(&format!(
+                            node.audit(&crate::i18n::trs(format!(
                                 "CAS {b:?}: {} байт, блоков уже было {}, напрямую {}, через этот ПК {}",
                                 done.size, done.reused, done.direct, done.relayed
-                            ))?;
+                            )))?;
                             true
                         }
                         Err(e) if crate::cas_net::unsupported(&e) => false,
@@ -115,7 +120,9 @@ pub fn transfer(
                 let mut f = fs::File::open(checked(&a)?)?;
                 let size = f.metadata()?.len();
                 let dst = checked(&b)?;
-                let mut out = tempfile::NamedTempFile::new_in(dst.parent().context("Нет папки")?)?;
+                let mut out = tempfile::NamedTempFile::new_in(
+                    dst.parent().context(crate::i18n::tr("Нет папки"))?,
+                )?;
                 let mut buf = vec![0; crate::wire::BLOCK];
                 let mut done = 0;
                 loop {
@@ -133,5 +140,7 @@ pub fn transfer(
         count += 1;
     }
     progress(total, total, 0, 0);
-    Ok(Reply::Ok(format!("Скопировано файлов: {count}")))
+    Ok(Reply::Ok(crate::i18n::trs(format!(
+        "Скопировано файлов: {count}"
+    ))))
 }

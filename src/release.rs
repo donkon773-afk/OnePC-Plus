@@ -115,7 +115,7 @@ fn command(sign: bool) -> Result<()> {
             .as_deref()
             .unwrap_or("1")
             .parse()
-            .context("Неверный --seq")?;
+            .context(crate::i18n::tr("Неверный --seq"))?;
         let ttl_days: u64 = parse_flag(&args, "--ttl-days")
             .as_deref()
             .unwrap_or(if channel == crate::update_v2::CHANNEL_BETA {
@@ -124,7 +124,7 @@ fn command(sign: bool) -> Result<()> {
                 "90"
             })
             .parse()
-            .context("Неверный --ttl-days")?;
+            .context(crate::i18n::tr("Неверный --ttl-days"))?;
         let entrypoint = parse_flag(&args, "--entrypoint").unwrap_or_else(|| {
             if product == crate::update_v2::PRODUCT_LINK {
                 "bflink.exe".into()
@@ -170,7 +170,9 @@ fn command(sign: bool) -> Result<()> {
         tmp.persist(dir_path.join("manifest.v2.json"))?;
         return Ok(());
     }
-    let exe = env::args_os().nth(2).context("Укажите путь к EXE")?;
+    let exe = env::args_os()
+        .nth(2)
+        .context(crate::i18n::tr("Укажите путь к EXE"))?;
     let exe = Path::new(&exe);
     ensure!(fs::metadata(exe)?.len() <= MAX as u64);
     let data = fs::read(exe)?;
