@@ -138,7 +138,7 @@ impl App {
     pub(super) fn links(&mut self, ui: &mut Ui, n: &Node) {
         ui.heading(crate::i18n::tr("Устройства в локальной сети"));
         let ips =
-            n.id.nets
+            n.id.nets()
                 .iter()
                 .map(|(ip, _)| format!("{ip}:{}", n.id.addr.port()))
                 .collect::<Vec<_>>()
@@ -189,7 +189,7 @@ impl App {
                 ),
             );
         }
-        if n.id.addr.ip().is_loopback() {
+        if n.id.current().ip().is_loopback() {
             ui.colored_label(Color32::YELLOW,crate::i18n::tr("Доступен только этот ПК. Проверьте подключение к локальной сети и перезапустите узел."));
         }
         let warning = n.network.lock().unwrap().clone();
@@ -268,13 +268,28 @@ impl App {
                     if ui
                         .checkbox(
                             &mut trusted,
-                            crate::i18n::tr("Доверенная пара: агент с этого ПК работает здесь без подтверждений"),
+                            crate::i18n::tr("Доверенная пара: агент и копирование с этого ПК работают здесь без подтверждений"),
                         )
-                        .on_hover_text(crate::i18n::tr("Команды и правки файлов агента, запущенного на том ПК, выполняются на этом без вопросов владельцу. Запреты (антивирус, брандмауэр, UAC) действуют всегда. Включайте только для своего ПК."))
+                        .on_hover_text(crate::i18n::tr("Без вопросов владельцу выполняются команды и правки файлов агента, запущенного на том ПК, и создаются новые файлы и папки, которые с него копируют. Существующие файлы копирование не заменяет. Удаление и запуск программ вручную по-прежнему спрашивают. Запреты (антивирус, брандмауэр, UAC) действуют всегда. Включайте только для своего ПК."))
                         .changed()
-                        && let Err(e) = n.set_agent_trusted(p.key, trusted)
                     {
-                        self.status = e.to_string();
+                        // Включение заново — решение владельца: прежняя остановка больше не действует.
+                        if trusted {
+                            n.agent.resume(p.key);
+                        }
+                        if let Err(e) = n.set_agent_trusted(p.key, trusted) {
+                            self.status = e.to_string();
+                        }
+                    }
+                    if trusted && n.agent.is_paused(p.key) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(Color32::YELLOW, crate::i18n::tr("Вы остановили действия этого ПК, и теперь он снова спрашивает подтверждение."));
+                            if ui.button(crate::i18n::tr("Снова доверять")).clicked()
+                                && let Err(e) = n.resume_trust(p.key)
+                            {
+                                self.status = e.to_string();
+                            }
+                        });
                     }
                 }
                 if grant.is_some() || outgoing.iter().any(|d| d.peer.key == p.key) {

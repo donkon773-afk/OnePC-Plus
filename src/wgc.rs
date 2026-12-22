@@ -8,7 +8,12 @@ use windows::{
     },
     Win32::{
         Foundation::{HWND, RECT},
-        Graphics::{Direct3D::D3D_DRIVER_TYPE_HARDWARE, Direct3D11::*, Dwm::*, Dxgi::IDXGIDevice},
+        Graphics::{
+            Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_UNKNOWN},
+            Direct3D11::*,
+            Dwm::*,
+            Dxgi::*,
+        },
         System::WinRT::{Direct3D11::*, Graphics::Capture::IGraphicsCaptureItemInterop, *},
     },
     core::{Interface, factory},
@@ -40,12 +45,43 @@ impl Drop for Apartment {
         unsafe { RoUninitialize() }
     }
 }
+/// NVENC работает только с устройством своей карты. На ПК с двумя видеокартами Windows
+/// по умолчанию отдаёт ту, к которой подключён монитор, поэтому карта NVIDIA выбирается
+/// явно; если их несколько — с наибольшей памятью.
+fn nvidia() -> Option<IDXGIAdapter> {
+    let mut best: Option<(usize, IDXGIAdapter)> = None;
+    unsafe {
+        let factory = CreateDXGIFactory1::<IDXGIFactory1>().ok()?;
+        for adapter in (0..16).map_while(|i| factory.EnumAdapters1(i).ok()) {
+            let Ok(d) = adapter.GetDesc1() else { continue };
+            if d.VendorId == 0x10DE
+                && d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0
+                && best.as_ref().is_none_or(|b| d.DedicatedVideoMemory > b.0)
+            {
+                best = Some((d.DedicatedVideoMemory, adapter.cast().ok()?));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
 pub fn device() -> Result<(ID3D11Device, ID3D11DeviceContext)> {
+    if let Some(adapter) = nvidia()
+        && let Ok(found) = create(Some(&adapter))
+    {
+        return Ok(found);
+    }
+    create(None)
+}
+fn create(adapter: Option<&IDXGIAdapter>) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
     let (mut dev, mut ctx) = (None, None);
     unsafe {
         D3D11CreateDevice(
-            None,
-            D3D_DRIVER_TYPE_HARDWARE,
+            adapter,
+            if adapter.is_some() {
+                D3D_DRIVER_TYPE_UNKNOWN
+            } else {
+                D3D_DRIVER_TYPE_HARDWARE
+            },
             Default::default(),
             D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             None,
@@ -225,4 +261,22 @@ impl Source {
             Ok(Some(pixels))
         }
     }
+}
+
+#[test]
+fn device_prefers_the_nvidia_adapter() -> Result<()> {
+    // На ПК без видеокарты (виртуальная машина) устройства может не быть вовсе.
+    let Ok((dev, _ctx)) = device() else {
+        println!("Нет устройства D3D11");
+        return Ok(());
+    };
+    let used = unsafe { dev.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc()? };
+    if let Some(a) = nvidia() {
+        let want = unsafe { a.GetDesc()? };
+        assert_eq!(
+            (used.AdapterLuid.LowPart, used.AdapterLuid.HighPart),
+            (want.AdapterLuid.LowPart, want.AdapterLuid.HighPart)
+        );
+    }
+    Ok(())
 }

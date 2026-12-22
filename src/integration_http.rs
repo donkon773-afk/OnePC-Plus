@@ -32,6 +32,8 @@ use std::{
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 const MAX_BODY_BYTES: usize = 64 * 1024;
+/// Инструменту записи файла нужно тело с самим файлом. Только после проверки токена.
+const MAX_TOOL_BODY_BYTES: usize = 24 * 1024 * 1024;
 const SSE_HEARTBEAT_SEC: u64 = 15;
 
 struct CounterGuard<'a>(&'a AtomicUsize);
@@ -224,11 +226,19 @@ fn write_error(
 
 enum ReadOutcome {
     Ok(HttpRequest),
-    TooLarge,
+    /// Тело больше этого предела.
+    TooLarge(usize),
     BadRequest(String),
 }
 
-fn read_http_request(stream: &mut TcpStream) -> ReadOutcome {
+fn authorized(node: &Node, headers: &HashMap<String, String>) -> bool {
+    headers
+        .get("authorization")
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .is_some_and(|cand| node.integration.verify_token(cand))
+}
+
+fn read_http_request(node: &Node, stream: &mut TcpStream) -> ReadOutcome {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
@@ -298,13 +308,18 @@ fn read_http_request(stream: &mut TcpStream) -> ReadOutcome {
             }
         },
     };
-    if content_len > MAX_BODY_BYTES {
-        return ReadOutcome::TooLarge;
+    let limit = if target == "/api/v1/agent/tools/call" && authorized(node, &headers) {
+        MAX_TOOL_BODY_BYTES
+    } else {
+        MAX_BODY_BYTES
+    };
+    if content_len > limit {
+        return ReadOutcome::TooLarge(limit);
     }
 
     let mut body = buf[header_end + 4..].to_vec();
-    if body.len() > MAX_BODY_BYTES {
-        return ReadOutcome::TooLarge;
+    if body.len() > limit {
+        return ReadOutcome::TooLarge(limit);
     }
     while body.len() < content_len {
         let need = (content_len - body.len()).min(tmp.len());
@@ -384,16 +399,16 @@ fn handle_connection(node: Arc<Node>, mut stream: TcpStream, peer_addr: SocketAd
         return;
     }
 
-    let req = match read_http_request(&mut stream) {
+    let req = match read_http_request(&node, &mut stream) {
         ReadOutcome::Ok(r) => r,
-        ReadOutcome::TooLarge => {
+        ReadOutcome::TooLarge(limit) => {
             let _ = write_error(
                 &mut stream,
                 413,
                 "PAYLOAD_TOO_LARGE",
-                crate::i18n::tr("Тело запроса превышает 64 КиБ."),
+                &crate::i18n::trs(format!("Тело запроса превышает {} КиБ.", limit / 1024)),
                 false,
-                json!({"max_bytes": MAX_BODY_BYTES}),
+                json!({"max_bytes": limit}),
             );
             return;
         }
@@ -458,12 +473,7 @@ fn handle_connection(node: Arc<Node>, mut stream: TcpStream, peer_addr: SocketAd
     }
 
     // 4. Mandatory constant-time Bearer token verification on ALL routes.
-    let auth_ok = req
-        .headers
-        .get("authorization")
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .is_some_and(|cand| node.integration.verify_token(cand));
-    if !auth_ok {
+    if !authorized(&node, &req.headers) {
         let _ = write_error(
             &mut stream,
             401,
@@ -502,8 +512,6 @@ fn handle_info(node: &Node, stream: &mut TcpStream) {
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("default");
-    // NOTE: "gpu.full_vram.v1" and "node.speed_profile.v1" are intentionally omitted until
-    // Mistral's node-profile branch is merged (per INTEGRATION_API.md §7.3).
     let body = json!({
         "api_version": API_VERSION,
         "min_api_version": MIN_API_VERSION,
@@ -517,6 +525,9 @@ fn handle_info(node: &Node, stream: &mut TcpStream) {
         "seq": node.integration.current_seq(),
         "capabilities": [
             "devices.v1",
+            "devices.state.v1",
+            "node.speed_profile.v1",
+            "gpu.full_vram.v1",
             "events.sse.v1",
             "link.start_agent.v1",
             "link.deploy.v1",
@@ -726,6 +737,10 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
             let (status, body) = crate::agent::mcp::api_call(&node, &req.body, client_hdr);
             let _ = write_json(stream, status, &[], &body.to_string());
         }
+        ["api", "v1", "cluster", rest @ ..] => {
+            let (status, body) = cluster_route(&node, &req, rest, client_hdr);
+            let _ = write_json(stream, status, &[], &body.to_string());
+        }
         ["api", "v1", "devices", dev_id] => match req.method.as_str() {
             "GET" => handle_get_device(&node, dev_id, stream),
             "PATCH" | "PUT" => {
@@ -854,6 +869,72 @@ fn dispatch_dynamic(node: Arc<Node>, req: HttpRequest, client_hdr: &str, stream:
                 json!({"path": req.path}),
             );
         }
+    }
+}
+
+/// Кластер для приложений этого ПК. Менять что-либо можно только при включённом доступе
+/// приложений, а запуск задания каждый раз подтверждает владелец.
+fn cluster_route(node: &Arc<Node>, req: &HttpRequest, rest: &[&str], client: &str) -> (u16, Value) {
+    let error = |status: u16, code: &str, text: String| {
+        (
+            status,
+            json!({"error": {"code": code, "message": text, "retryable": false}}),
+        )
+    };
+    let find = |id: &str| id.parse().ok().and_then(|id| node.cluster.job(id));
+    let missing = || {
+        error(
+            404,
+            "JOB_NOT_FOUND",
+            crate::i18n::tr("Задание не найдено").into(),
+        )
+    };
+    if req.method == "POST" && !node.agent_mcp_enabled() {
+        return error(
+            403,
+            "MCP_DISABLED",
+            crate::i18n::tr(
+                "Доступ приложений нейросетей (MCP) выключен в OnePC Plus: вкладка «Нейросети».",
+            )
+            .into(),
+        );
+    }
+    match (req.method.as_str(), rest) {
+        ("GET", []) => (200, crate::cluster::status(node)),
+        ("GET", ["jobs", id]) => {
+            find(id).map_or_else(missing, |j| (200, crate::cluster::job_json(&j)))
+        }
+        ("POST", ["jobs"]) => {
+            let spec = std::str::from_utf8(&req.body)
+                .map_err(anyhow::Error::from)
+                .and_then(crate::cluster::Spec::parse);
+            let who = if client.is_empty() {
+                crate::i18n::tr("Приложение")
+            } else {
+                client
+            };
+            match spec {
+                Err(e) => error(400, "BAD_REQUEST", crate::i18n::trs(format!("{e:#}"))),
+                Ok(s) => match crate::cluster::submit_asked(node, who, &s) {
+                    Ok(j) => (202, crate::cluster::job_json(&j)),
+                    Err(e) => error(409, "NOT_STARTED", crate::i18n::trs(format!("{e:#}"))),
+                },
+            }
+        }
+        ("POST", ["jobs", id, "cancel"]) => find(id).map_or_else(missing, |j| {
+            j.cancel();
+            (200, json!({"id": j.id, "cancelled": true}))
+        }),
+        ("GET" | "POST", _) => error(
+            404,
+            "NOT_FOUND",
+            crate::i18n::tr("Маршрут не найден.").into(),
+        ),
+        _ => error(
+            405,
+            "METHOD_NOT_ALLOWED",
+            crate::i18n::tr("Недопустимый HTTP-метод.").into(),
+        ),
     }
 }
 

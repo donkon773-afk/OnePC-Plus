@@ -1,5 +1,5 @@
 use crate::{
-    actions::Request,
+    actions::{Reply, Request},
     agent::{
         AccessMode, AgentEvent, Attachment, Session,
         profiles::{self, CheckStatus},
@@ -1368,7 +1368,7 @@ fn agent_remote_owner_approval_deny_and_unified_mode() -> Result<()> {
                 "",
             )),
             1 => MockResponse::sse(openai_sse_text(&["Отклонено владельцем B."])),
-            // Ход 2: в активном едином режиме все 3 операции проходят без запросов на B.
+            // Ход 2: в едином режиме владелец B одобряет каждую из 3 операций.
             2 => MockResponse::sse(openai_sse_tool_calls(
                 &[
                     (
@@ -1451,7 +1451,7 @@ fn agent_remote_owner_approval_deny_and_unified_mode() -> Result<()> {
         "edit_file не должен менять файл при отказе владельца B"
     );
 
-    // --- Часть 2: включаем режим единого компьютера — запросы на B не задаются ---
+    // --- Часть 2: режим единого компьютера не заменяет согласия владельца B ---
     decision(&b, Some(Access::Full), || {
         a.start_mode(pb, "unified-secret-pass".into(), String::new())
     })?;
@@ -1461,6 +1461,43 @@ fn agent_remote_owner_approval_deny_and_unified_mode() -> Result<()> {
     });
     assert!(b.prompts.lock().unwrap().is_empty());
 
+    let deny_b = RemoteApprover::start(Arc::clone(&b), false);
+    let denied = [
+        Request::AgentShell {
+            shell: "cmd".into(),
+            command: format!("echo no > {shell_marker}"),
+            cwd: None,
+            timeout_sec: 20,
+        },
+        Request::AgentWriteFile {
+            path: new_file.clone(),
+            content: b"no".to_vec(),
+            overwrite: false,
+            backup_id: None,
+        },
+        Request::AgentEditFile {
+            path: edit_target.clone(),
+            old_text: "initial-value".into(),
+            new_text: "no".into(),
+            replace_all: false,
+            backup_id: None,
+        },
+        Request::AgentRollback {
+            backup_id: "no-such-copy".into(),
+        },
+    ];
+    for (i, r) in denied.into_iter().enumerate() {
+        assert!(b.mode.permit(a.id.key(), &r).is_none(), "{r:?}");
+        let e = a.call(pb, r, "").unwrap_err();
+        assert!(e.to_string().contains("Отклонено владельцем"), "{e}");
+        assert_eq!(deny_b.count(), i + 1);
+    }
+    drop(deny_b);
+    assert!(b.mode.active(a.id.key()));
+    assert!(!Path::new(&shell_marker).exists() && !Path::new(&new_file).exists());
+    assert_eq!(fs::read_to_string(&edit_target)?, "initial-value\n");
+
+    let allow_b = RemoteApprover::start(Arc::clone(&b), true);
     session.send("Выполни на B в едином режиме".into(), vec![])?;
     let mut res2 = Vec::new();
     let mut changes2 = Vec::new();
@@ -1485,9 +1522,10 @@ fn agent_remote_owner_approval_deny_and_unified_mode() -> Result<()> {
             "действие #{i} в едином режиме завершилось ошибкой: {out}"
         );
     }
-    assert!(
-        b.prompts.lock().unwrap().is_empty(),
-        "в активном едином режиме запросы владельцу B не должны создаваться"
+    assert_eq!(
+        allow_b.count(),
+        3,
+        "владелец B подтверждает каждое действие"
     );
     assert!(
         fs::read_to_string(&shell_marker)?.contains("unified-ok"),
@@ -1496,16 +1534,17 @@ fn agent_remote_owner_approval_deny_and_unified_mode() -> Result<()> {
     assert_eq!(fs::read_to_string(&new_file)?, "written-in-unified");
     assert_eq!(fs::read_to_string(&edit_target)?, "edited-in-unified\n");
 
-    // Откат в активном едином режиме тоже проходит без запроса на B.
+    // Откат владелец B тоже подтверждает.
     let edit_bk = changes2
         .iter()
         .find(|(_, p, _)| p.ends_with("editable.txt"))
         .unwrap();
     session.rollback_file("RemoteB", &edit_bk.2)?;
     assert_eq!(fs::read_to_string(&edit_target)?, "initial-value\n");
-    assert!(b.prompts.lock().unwrap().is_empty());
+    let (asked, texts) = allow_b.finish();
+    assert_eq!(asked, 4, "{texts:?}");
 
-    // --- Часть 3: после выключения единого режима снова требуется подтверждение владельца B ---
+    // --- Часть 3: после выключения единого режима подтверждение владельца B тоже требуется ---
     b.mode.stop(None);
     wait_until(|| !a.mode.busy() && !b.mode.busy());
     let err = decision(&b, None, || {
@@ -1659,5 +1698,250 @@ fn mcp_api_runs_tools_on_both_pcs() -> Result<()> {
     assert!(!ok, "{out}");
     let (count, _) = approver.finish();
     assert_eq!(count, 0);
+    Ok(())
+}
+
+fn long_command() -> Request {
+    Request::AgentShell {
+        shell: "cmd".into(),
+        command: "ping -n 40 127.0.0.1".into(),
+        cwd: None,
+        timeout_sec: 60,
+    }
+}
+
+/// Команду, начатую без вопроса, прерывает и «Стоп», и снятая галочка — даже если тот ПК уже
+/// сообщил, что его агент закончил.
+#[test]
+fn trusted_command_ends_with_stop_and_with_trust() -> Result<()> {
+    let tmp = test_root("agent-revoke-")?;
+    let a = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("A"))?;
+    let b = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("B"))?;
+    let pb = pair_nodes(&a, &b, "RemoteB", Access::Full)?;
+    let ka = a.id.key();
+    let stop = || b.agent.stop_all();
+    let revoke = || b.set_agent_trusted(ka, false).unwrap();
+    for act in [&stop as &(dyn Fn() + Sync), &revoke] {
+        b.set_agent_trusted(ka, true)?;
+        b.agent.resume(ka);
+        let began = Instant::now();
+        let reply = thread::scope(|scope| {
+            let call = scope.spawn(|| a.call(pb, long_command(), ""));
+            let running = || {
+                let text = b.agent.active_summary();
+                text.is_some_and(|s| s.contains("ping"))
+            };
+            wait_until(running);
+            let done = Request::AgentActivity {
+                active: false,
+                label: String::new(),
+                ttl_sec: 0,
+            };
+            a.call(pb, done, "").unwrap();
+            assert!(running(), "работающая команда пропала с плашки");
+            thread::sleep(Duration::from_millis(300));
+            act();
+            call.join().unwrap()
+        })?;
+        let Reply::AgentShellResult { stopped, .. } = reply else {
+            panic!("{reply:?}")
+        };
+        assert!(stopped && began.elapsed() < Duration::from_secs(15));
+    }
+    assert!(b.prompts.lock().unwrap().is_empty());
+    a.shutdown();
+    b.shutdown();
+    Ok(())
+}
+
+/// Перезапуск программы не возвращает доверие ПК, который остановил владелец.
+#[test]
+fn stopped_pair_stays_stopped_after_restart() -> Result<()> {
+    let tmp = test_root("agent-restart-")?;
+    let a = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("A"))?;
+    let ka = a.id.key();
+    let start = || {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            // Прежний узел закрывает профиль, когда завершатся его потоки.
+            match Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("B")) {
+                Err(e) if Instant::now() > until => break Err(e),
+                Err(_) => thread::sleep(Duration::from_millis(100)),
+                node => break node,
+            }
+        }
+    };
+    let echo = |n: &Arc<Node>| {
+        let r = Request::AgentShell {
+            shell: "cmd".into(),
+            command: "echo done".into(),
+            cwd: None,
+            timeout_sec: 20,
+        };
+        let to = Peer {
+            addr: n.id.addr,
+            key: n.id.key(),
+        };
+        a.call(to, r, "")
+    };
+    let b = start()?;
+    pair_nodes(&a, &b, "RemoteB", Access::Full)?;
+    b.set_agent_trusted(ka, true)?;
+    echo(&b)?;
+    b.agent.set_remote_activity(ka, "агент", 60);
+    b.agent.stop_all();
+    b.shutdown();
+    drop(b);
+
+    let b = start()?;
+    assert!(b.agent_trusted(ka) && !b.trusts(ka));
+    // Галочка включена, поэтому отправителю подсказывают кнопку, а не её.
+    b.hooks.impatient.store(true, Ordering::Relaxed);
+    let e = echo(&b).unwrap_err().to_string();
+    assert!(e.contains("не ответил") && e.contains("«Снова доверять»"), "{e}");
+    assert!(!e.contains("«Доверенная пара»"), "{e}");
+    b.resume_trust(ka)?;
+    echo(&b)?;
+    b.agent.set_remote_activity(ka, "агент", 60);
+    b.shutdown();
+    drop(b);
+
+    // Возвращённое доверие тоже сохраняется, а выход из программы его не отнимает.
+    let b = start()?;
+    assert!(b.trusts(ka));
+    b.forget(ka)?;
+    a.shutdown();
+    b.shutdown();
+    Ok(())
+}
+
+#[test]
+fn prompt_shows_command_size_before_remote_folder() -> Result<()> {
+    let tmp = test_root("agent-prompt-")?;
+    let a = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("A"))?;
+    let b = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("B"))?;
+    let pb = pair_nodes(&a, &b, "RemoteB", Access::Full)?;
+    let owner = RemoteApprover::start(Arc::clone(&b), false);
+    let gap = "\n".repeat(300);
+    for cwd in [format!("C:\\Windows{gap}"), format!("C:\\a{gap}b")] {
+        let r = Request::AgentShell {
+            shell: "cmd".into(),
+            command: "echo 1\necho 2".into(),
+            cwd: Some(cwd),
+            timeout_sec: 5,
+        };
+        assert!(a.call(pb, r, "").is_err());
+    }
+    let (_, asked) = owner.finish();
+    assert_eq!(asked.len(), 2);
+    for text in asked {
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 4, "{text}");
+        assert!(lines[0].contains("символов: 13, строк: 2"), "{text}");
+        assert!(lines[1].starts_with("Рабочая папка: \"C:\\"), "{text}");
+        assert_eq!(lines[2..], ["echo 1", "echo 2"]);
+    }
+    a.shutdown();
+    b.shutdown();
+    Ok(())
+}
+
+/// Папка создана, а ответ об этом потерян: копирование продолжается.
+#[test]
+fn lost_folder_reply_does_not_stop_the_copy() -> Result<()> {
+    let tmp = test_root("agent-folder-")?;
+    let a = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("A"))?;
+    let b = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("B"))?;
+    let pb = pair_nodes(&a, &b, "RemoteB", Access::Full)?;
+    let owner = RemoteApprover::start(Arc::clone(&b), true);
+    let text = |name: &str| tmp.path().join(name).display().to_string();
+    fs::create_dir_all(text("src/sub"))?;
+    fs::write(text("src/sub/file"), b"data")?;
+    let copy = |dst: &str| {
+        let (from, to) = ((None, text("src")), (Some(pb), text(dst)));
+        crate::tree::transfer(&a, from, to, true, |_, _, _, _| {})
+    };
+    b.hooks.mute.store(true, Ordering::Relaxed);
+    copy("out")?;
+    assert!(!b.hooks.mute.load(Ordering::Relaxed), "обрыва не было");
+    assert_eq!(fs::read(text("out/sub/file"))?, b"data");
+    assert_eq!(owner.count(), 1);
+
+    // Существующая папка по-прежнему останавливает копирование.
+    let e = copy("out").unwrap_err().to_string();
+    assert!(e.contains("уже существует"), "{e}");
+    a.shutdown();
+    b.shutdown();
+    Ok(())
+}
+
+/// Запрос, занявший место снятого, нельзя разрешить щелчком, который предназначался прежнему.
+#[test]
+fn new_prompt_cannot_be_allowed_at_once() -> Result<()> {
+    use eframe::egui::{self, Event, PointerButton, Pos2, Shape};
+    fn find(shape: &Shape, text: &str) -> Option<Pos2> {
+        match shape {
+            Shape::Vec(all) => all.iter().find_map(|s| find(s, text)),
+            Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        }
+    }
+    let tmp = test_root("agent-click-")?;
+    let b = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("B"))?;
+    let ask = |key: u8| {
+        let (answer, rx) = std::sync::mpsc::channel();
+        b.prompts.lock().unwrap().push_back(crate::node::Prompt {
+            key: [key; 32],
+            source: format!("ПК {key}"),
+            request: format!("запрос {key}"),
+            pairing: false,
+            answer,
+            since: Instant::now(),
+        });
+        rx
+    };
+    let ctx = egui::Context::default();
+    let time = std::cell::Cell::new(0.);
+    let frame = |events: Vec<Event>| {
+        let input = egui::RawInput {
+            time: Some(time.get()),
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(900., 600.))),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| crate::incoming(ui, &b));
+        });
+        let label = "Разрешить один раз";
+        out.shapes.iter().find_map(|s| find(&s.shape, label))
+    };
+    let click = || {
+        frame(vec![]);
+        let pos = frame(vec![]).expect("кнопка не нарисована");
+        frame(vec![Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            frame(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }]);
+        }
+    };
+    let _first = ask(1);
+    let second = ask(2);
+    click();
+    assert_eq!(b.prompts.lock().unwrap().len(), 2);
+    time.set(1.);
+    frame(vec![]);
+    // Отправитель снял первый запрос как раз перед щелчком.
+    b.prompts.lock().unwrap().pop_front();
+    click();
+    assert_eq!(b.prompts.lock().unwrap().len(), 1);
+    assert!(second.try_recv().is_err());
+    time.set(2.);
+    click();
+    assert_eq!(second.try_recv()?, Some(Access::Full));
+    b.shutdown();
     Ok(())
 }

@@ -8,6 +8,7 @@ use socket2::{Domain, Socket, Type};
 use std::{
     io::{Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpStream},
+    sync::RwLock,
     time::Duration,
 };
 
@@ -32,7 +33,8 @@ fn builder(discovery: bool) -> Builder<'static> {
 pub struct Identity {
     pair: Keypair,
     pub addr: Addr,
-    pub nets: Vec<(Ipv4Addr, u8)>,
+    /// Адреса, на которых узел сейчас слушает. Меняются на ходу вместе с сетью.
+    nets: RwLock<Vec<(Ipv4Addr, u8)>>,
 }
 pub fn generate() -> Result<Keypair> {
     Ok(builder(false).generate_keypair()?)
@@ -49,15 +51,28 @@ impl Identity {
     pub fn load(addr: Addr, nets: Vec<(Ipv4Addr, u8)>, s: &crate::store::Settings) -> Self {
         Self {
             addr,
-            nets,
+            nets: RwLock::new(nets),
             pair: Keypair {
                 private: s.private.to_vec(),
                 public: s.public.to_vec(),
             },
         }
     }
+    pub fn nets(&self) -> Vec<(Ipv4Addr, u8)> {
+        self.nets.read().unwrap().clone()
+    }
+    pub fn set_nets(&self, nets: Vec<(Ipv4Addr, u8)>) {
+        *self.nets.write().unwrap() = nets;
+    }
+    /// Адрес для показа: сеть могла появиться уже после запуска.
+    pub fn current(&self) -> Addr {
+        let nets = self.nets.read().unwrap();
+        Addr::new(nets.first().map_or(*self.addr.ip(), |n| n.0), self.addr.port())
+    }
     pub fn route(&self, ip: Ipv4Addr) -> Result<Ipv4Addr> {
         self.nets
+            .read()
+            .unwrap()
             .iter()
             .filter(|(mine, prefix)| same_subnet(*mine, *prefix, ip))
             .max_by_key(|n| n.1)
@@ -70,7 +85,7 @@ impl Identity {
         Ok(Self {
             pair: builder(false).generate_keypair()?,
             addr,
-            nets: vec![(*addr.ip(), prefix)],
+            nets: RwLock::new(vec![(*addr.ip(), prefix)]),
         })
     }
     pub fn key(&self) -> Key {
@@ -85,8 +100,9 @@ impl Identity {
         let target = if ip.is_loopback() {
             ip
         } else {
-            ensure!(self.nets[0].1 <= 30, "Используйте адрес");
-            Ipv4Addr::from(u32::from(ip) | (u32::MAX >> self.nets[0].1))
+            let prefix = self.nets()[0].1;
+            ensure!(prefix <= 30, "Используйте адрес");
+            Ipv4Addr::from(u32::from(ip) | (u32::MAX >> prefix))
         };
         ensure!(self.allows(target), "Используйте адрес в локальной подсети");
         let sock = std::net::UdpSocket::bind((ip, 0))?;
@@ -205,7 +221,52 @@ pub struct Channel {
     noise: std::sync::Arc<std::sync::Mutex<TransportState>>,
 }
 pub const BLOCK: usize = 60 * 1024;
+/// Буферы сокета для файлов и блоков. Обычным запросам они только добавили бы задержку.
+const BULK_BUFFER: usize = 2 * 1024 * 1024;
+const BULK_TIMEOUT: Duration = Duration::from_secs(60);
 impl Channel {
+    /// Режим объёмной передачи: большие буферы, терпеливые таймауты (диск той стороны
+    /// может отставать) и keepalive, чтобы пропавший ПК замечался и при долгом ожидании.
+    pub fn bulk(&self) -> Result<()> {
+        let socket = socket2::SockRef::from(&self.stream);
+        let _ = socket.set_recv_buffer_size(BULK_BUFFER);
+        let _ = socket.set_send_buffer_size(BULK_BUFFER);
+        self.keepalive();
+        self.stream.set_read_timeout(Some(BULK_TIMEOUT))?;
+        self.stream.set_write_timeout(Some(BULK_TIMEOUT))?;
+        Ok(())
+    }
+    /// Без keepalive выключенный из розетки ПК держал бы долгое чтение до его таймаута.
+    pub fn keepalive(&self) {
+        let _ = socket2::SockRef::from(&self.stream).set_tcp_keepalive(
+            &socket2::TcpKeepalive::new()
+                .with_time(Duration::from_secs(15))
+                .with_interval(Duration::from_secs(5)),
+        );
+    }
+    /// Ждёт ответа не дольше `wait`, ничего не читая. true — есть что читать (или связь
+    /// закрыта: причину сообщит само чтение).
+    pub fn answered(&self, wait: Duration) -> bool {
+        use std::io::ErrorKind::{TimedOut, WouldBlock};
+        let usual = self.stream.read_timeout().ok().flatten();
+        let _ = self.stream.set_read_timeout(Some(wait));
+        let got = self.stream.peek(&mut [0]);
+        let _ = self.stream.set_read_timeout(usual);
+        !matches!(got, Err(e) if matches!(e.kind(), TimedOut | WouldBlock))
+    }
+    /// После отказа дочитывает то, что та сторона уже отправила: закрытие сокета с
+    /// непрочитанными данными сбросило бы соединение раньше, чем дойдёт причина отказа.
+    pub fn drain(&mut self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Write);
+        let _ = self
+            .stream
+            .set_read_timeout(Some(Duration::from_millis(500)));
+        let start = std::time::Instant::now();
+        let mut buf = vec![0; BLOCK];
+        while start.elapsed() < Duration::from_secs(3)
+            && matches!(self.stream.read(&mut buf), Ok(n) if n > 0)
+        {}
+    }
     // Exactly one IO owner per direction. Never hold the Noise lock across socket IO.
     pub fn opposite(&self) -> Result<Self> {
         Ok(Self {
@@ -243,9 +304,16 @@ impl Channel {
     }
     pub fn send(&mut self, bytes: &[u8]) -> Result<()> {
         ensure!(bytes.len() <= BLOCK);
-        let mut buf = vec![0; bytes.len() + 16];
-        let n = self.noise.lock().unwrap().write_message(bytes, &mut buf)?;
-        write_packet(&mut self.stream, &buf[..n])
+        // Длина и данные одной записью: при TCP_NODELAY длина уходила бы отдельным пакетом.
+        let mut buf = vec![0; 2 + bytes.len() + 16];
+        let n = self
+            .noise
+            .lock()
+            .unwrap()
+            .write_message(bytes, &mut buf[2..])?;
+        buf[..2].copy_from_slice(&u16::try_from(n)?.to_be_bytes());
+        self.stream.write_all(&buf[..2 + n])?;
+        Ok(())
     }
     pub fn recv(&mut self) -> Result<Vec<u8>> {
         let data = read_packet(&mut self.stream, BLOCK + 16)?;

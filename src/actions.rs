@@ -96,6 +96,15 @@ pub enum Request {
     Shortcut(String, String),
     OpenFile(String),
     Restore(String),
+    // Копирование: одно согласие владельца на задание и обмен блоками пачками.
+    // Старый узел отвечает на них ошибкой версии. Только в конец enum.
+    CopyBegin(crate::approval::CopyPlan),
+    CopyEnd(String),
+    ApprovalPending,
+    CasGetBatch(Vec<String>),
+    CasPutBatch(Vec<(String, u64)>),
+    // Кластер (cluster.rs): замер каналов и задания внешних программ.
+    Cluster(crate::cluster::Ask),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -182,6 +191,8 @@ pub enum Reply {
     AgentSearchHits(Vec<String>),
     Icons(Vec<String>),
     FileInfo(u64, u64, bool, Option<(String, bool)>),
+    CopyReady(crate::approval::CopyGrant),
+    Cluster(crate::cluster::Answer),
 }
 pub fn checked(input: &str) -> Result<PathBuf> {
     let bytes = input.as_bytes();
@@ -257,6 +268,16 @@ pub fn list(path: &str) -> Result<Reply> {
     }
     Ok(Reply::Entries(entries))
 }
+/// Отказ, который прислал другой ПК. Всё прочее при обмене с ним — обрыв связи.
+#[derive(Debug)]
+pub struct Refused(pub String);
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Refused {}
+
 pub fn send_file(
     c: &mut Channel,
     f: &mut File,
@@ -266,8 +287,18 @@ pub fn send_file(
 ) -> Result<()> {
     let total = left;
     let mut buf = vec![0; BLOCK];
+    let mut sent = 0u32;
     while left > 0 {
         check()?;
+        // Принимающая сторона молчит до конца файла. Если она ответила раньше, это отказ
+        // (нет места, доступ отозван): сообщаем причину, а не обрыв соединения.
+        if sent.is_multiple_of(16) && c.peer_disconnected() {
+            match c.get(1 << 20)? {
+                Reply::Error(e) => return Err(Refused(e).into()),
+                _ => anyhow::bail!("Передача прервана другой стороной"),
+            }
+        }
+        sent += 1;
         let n = left.min(BLOCK as u64) as usize;
         f.read_exact(&mut buf[..n])?;
         c.send(&buf[..n])?;
@@ -356,12 +387,14 @@ pub fn execute(c: &mut Channel, r: Request, check: impl Fn() -> Result<()>) -> R
             let mut f = File::open(checked(&path)?)?;
             let size = f.metadata()?.len();
             c.put(&Reply::Size(size))?;
+            c.bulk()?;
             send_file(c, &mut f, size, check, |_, _| {})?;
             Ok(Reply::Ok(crate::i18n::trs(format!("{size} байт"))))
         }
         Request::Write(path, size) => {
             ensure!(!checked(&path)?.try_exists()?, "Файл уже существует");
             c.put(&Reply::Ready)?;
+            c.bulk()?;
             save(c, &path, size, check, |_, _| {})?;
             Ok(Reply::Ok(crate::i18n::trs(format!("{size} байт"))))
         }

@@ -5,8 +5,8 @@
 use crate::actions::checked;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -21,6 +21,17 @@ pub const MAX_FILE: u64 = 64 * 1024 * 1024 * 1024;
 pub struct Manifest {
     pub size: u64,
     pub chunks: Vec<String>,
+}
+
+/// Имя блока. ring на процессорах без SHA-NI считает SHA-256 заметно быстрее, чем sha2.
+pub fn name(data: &[u8]) -> String {
+    use std::fmt::Write;
+    let digest = ring::digest::digest(&ring::digest::SHA256, data);
+    let mut out = String::with_capacity(64);
+    for b in digest.as_ref() {
+        let _ = write!(out, "{b:02x}");
+    }
+    out
 }
 
 pub fn valid(hash: &str) -> bool {
@@ -46,23 +57,39 @@ impl Store {
     }
     pub fn missing(&self, hashes: &[String]) -> Result<Vec<String>> {
         ensure!(hashes.len() <= 1 << 16, "Слишком много блоков");
+        let mut seen = HashSet::new();
         let mut out = vec![];
         for h in hashes {
             ensure!(valid(h), "Неверный хеш блока");
-            if !self.has(h) && !out.contains(h) {
+            if seen.insert(h) && !self.has(h) {
                 out.push(h.clone());
             }
         }
         Ok(out)
     }
+    /// То же для начатого копирования: имеющиеся блоки помечаются свежими, чтобы их не
+    /// вытеснило раньше, чем соберётся файл.
+    pub fn reserve(&self, hashes: &[String]) -> Result<Vec<String>> {
+        let missing = self.missing(hashes)?;
+        let absent: HashSet<&String> = missing.iter().collect();
+        for h in hashes.iter().filter(|h| !absent.contains(h)) {
+            let _ = touch(&self.path(h)?);
+        }
+        Ok(missing)
+    }
+    /// Блок для отправки. Хеш не пересчитывается: его сверит получатель.
+    pub fn read(&self, hash: &str) -> Result<Vec<u8>> {
+        fs::read(self.path(hash)?).context(crate::i18n::tr("Блока нет в хранилище"))
+    }
     /// Кладёт блок, сверяя хеш с содержимым. Повтор того же блока — не ошибка.
     pub fn put(&self, hash: &str, data: &[u8]) -> Result<()> {
-        let path = self.path(hash)?;
         ensure!(data.len() <= CHUNK, "Блок больше 4 МиБ");
-        ensure!(
-            format!("{:x}", Sha256::digest(data)) == hash,
-            "Хеш блока не совпал с содержимым"
-        );
+        ensure!(name(data) == hash, "Хеш блока не совпал с содержимым");
+        self.keep(hash, data)
+    }
+    /// Блок, хеш которого только что посчитан или сверен по этим же байтам.
+    fn keep(&self, hash: &str, data: &[u8]) -> Result<()> {
+        let path = self.path(hash)?;
         if path.is_file() {
             return touch(&path);
         }
@@ -80,7 +107,7 @@ impl Store {
         let path = self.path(hash)?;
         let data = fs::read(&path).context(crate::i18n::tr("Блока нет в хранилище"))?;
         // Повреждённый блок не раздаём: удаляем, чтобы его перекачали.
-        if format!("{:x}", Sha256::digest(&data)) != hash {
+        if name(&data) != hash {
             let _ = fs::remove_file(&path);
             anyhow::bail!("Блок повреждён и удалён");
         }
@@ -99,15 +126,20 @@ impl Store {
             if n == 0 {
                 break;
             }
-            let hash = format!("{:x}", Sha256::digest(&buf[..n]));
-            self.put(&hash, &buf[..n])?;
+            let hash = name(&buf[..n]);
+            self.keep(&hash, &buf[..n])?;
             chunks.push(hash);
         }
-        self.gc(crate::prefs::get().cas_quota(), &chunks)?;
+        self.trim(&chunks)?;
         Ok(Manifest { size, chunks })
     }
-    /// Собирает файл по манифесту; файл назначения не должен существовать.
-    pub fn assemble(&self, m: &Manifest, dst: &str) -> Result<u64> {
+    /// Возвращает хранилище в квоту, не трогая блоки `keep`.
+    pub fn trim(&self, keep: &[String]) -> Result<u64> {
+        self.gc(crate::prefs::get().cas_quota(), keep)
+    }
+    /// Собирает файл по манифесту; файл назначения не должен существовать. `check` может
+    /// прервать сборку, пока файл не появился на месте.
+    pub fn assemble(&self, m: &Manifest, dst: &str, check: &dyn Fn() -> Result<()>) -> Result<u64> {
         ensure!(m.size <= MAX_FILE, "Файл больше 64 ГиБ");
         let expected = m.size.div_ceil(CHUNK as u64);
         ensure!(
@@ -118,10 +150,16 @@ impl Store {
         ensure!(missing.is_empty(), "Не хватает блоков: {}", missing.len());
         let p = checked(dst)?;
         ensure!(!p.try_exists()?, "Файл уже существует");
-        let mut out =
-            tempfile::NamedTempFile::new_in(p.parent().context(crate::i18n::tr("Нет папки"))?)?;
+        let dir = p.parent().context(crate::i18n::tr("Нет папки"))?;
+        // Манифест может повторять один блок: короткий запрос описывает и огромный файл.
+        ensure!(
+            crate::approval::room_for(dir, m.size),
+            "На диске назначения не хватает места"
+        );
+        let mut out = tempfile::NamedTempFile::new_in(dir)?;
         let mut written = 0u64;
         for (i, h) in m.chunks.iter().enumerate() {
+            check()?;
             let data = self.get(h)?;
             let last = i + 1 == m.chunks.len();
             ensure!(
@@ -132,12 +170,15 @@ impl Store {
             written += data.len() as u64;
         }
         ensure!(written == m.size, "Размер собранного файла не совпал");
-        out.as_file().sync_all()?;
+        // Без принудительного сброса на диск, как и при обычном приёме файла: он занимал
+        // больше времени, чем сама сборка.
+        check()?;
         out.persist_noclobber(p)?;
         Ok(written)
     }
     /// Вытесняет самые давно использованные блоки сверх квоты, кроме `keep`.
     pub fn gc(&self, quota: u64, keep: &[String]) -> Result<u64> {
+        let keep: HashSet<&str> = keep.iter().map(String::as_str).collect();
         let mut all = vec![];
         let mut total = 0;
         for dir in fs::read_dir(&self.root)? {
@@ -163,7 +204,7 @@ impl Store {
             if total - freed <= quota {
                 break;
             }
-            if keep.contains(&name) {
+            if keep.contains(name.as_str()) {
                 continue;
             }
             if fs::remove_file(path).is_ok() {
@@ -182,7 +223,7 @@ fn touch(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn fill(f: &mut File, buf: &mut [u8]) -> Result<usize> {
+pub fn fill(f: &mut File, buf: &mut [u8]) -> Result<usize> {
     let mut n = 0;
     while n < buf.len() {
         let k = f.read(&mut buf[n..])?;
@@ -221,9 +262,10 @@ mod unit {
         assert_eq!(m.chunks.len(), 3);
         assert!(s.missing(&m.chunks)?.is_empty());
         let dst = d.path().join("dst.bin").display().to_string();
-        assert_eq!(s.assemble(&m, &dst)?, m.size);
+        let go = || Ok(());
+        assert_eq!(s.assemble(&m, &dst, &go)?, m.size);
         assert_eq!(fs::read(&dst)?, data);
-        assert!(s.assemble(&m, &dst).is_err(), "перезапись запрещена");
+        assert!(s.assemble(&m, &dst, &go).is_err(), "перезапись запрещена");
         // повтор ingest ничего не добавляет
         assert_eq!(s.ingest(&src)?, m);
         // неверный хеш и путь
@@ -239,10 +281,63 @@ mod unit {
             size: 1,
             chunks: m.chunks.clone(),
         };
-        assert!(
-            s.assemble(&bad, &d.path().join("x.bin").display().to_string())
-                .is_err()
-        );
+        let x = d.path().join("x.bin").display().to_string();
+        assert!(s.assemble(&bad, &x, &go).is_err());
+        Ok(())
+    }
+
+    /// На диске ровно столько места, сколько обещал отправителю `copy_begin`.
+    #[test]
+    fn assembly_needs_no_more_room_than_copy_was_promised() -> Result<()> {
+        let d = dir();
+        let s = Store::open(d.path())?;
+        let block = vec![7; CHUNK];
+        s.put(&name(&block), &block)?;
+        let m = Manifest {
+            size: 25 * CHUNK as u64,
+            chunks: vec![name(&block); 25],
+        };
+        let dst = d.path().join("out.bin").display().to_string();
+        // Место проверяется до первого блока, сама запись здесь не нужна.
+        let assemble = |free| {
+            crate::approval::FREE.set(Some(free));
+            let e = s.assemble(&m, &dst, &|| anyhow::bail!("дальше"));
+            crate::approval::FREE.set(None);
+            e.unwrap_err().to_string()
+        };
+        assert_eq!(assemble(m.size + (50 << 20)), "дальше");
+        assert_eq!(assemble(m.size), "дальше");
+        assert!(assemble(m.size - 1).contains("не хватает места"));
+        Ok(())
+    }
+
+    #[test]
+    fn assembly_stops_before_file_appears() -> Result<()> {
+        let d = dir();
+        let s = Store::open(d.path())?;
+        let data = vec![7; CHUNK];
+        let hash = name(&data);
+        s.put(&hash, &data)?;
+        let m = |n: u64| Manifest {
+            size: n * CHUNK as u64,
+            chunks: vec![hash.clone(); n as usize],
+        };
+        let out = d.path().join("out");
+        fs::create_dir(&out)?;
+        let dst = out.join("x.bin").display().to_string();
+        // Остановка посреди блоков и в последний момент, когда файл уже собран.
+        for limit in 0..=3 {
+            let calls = std::cell::Cell::new(0);
+            let check = || {
+                calls.set(calls.get() + 1);
+                ensure!(calls.get() <= limit, "стоп");
+                Ok(())
+            };
+            let e = s.assemble(&m(3), &dst, &check).unwrap_err();
+            assert_eq!(e.to_string(), "стоп");
+            assert_eq!(fs::read_dir(&out)?.count(), 0, "ни файла, ни временного");
+        }
+        assert_eq!(s.assemble(&m(3), &dst, &|| Ok(()))?, 3 * CHUNK as u64);
         Ok(())
     }
 
@@ -253,7 +348,7 @@ mod unit {
         let mut hashes = vec![];
         for i in 0..4u8 {
             let data = vec![i; 1000];
-            let h = format!("{:x}", Sha256::digest(&data));
+            let h = name(&data);
             s.put(&h, &data)?;
             hashes.push(h);
             std::thread::sleep(std::time::Duration::from_millis(20));

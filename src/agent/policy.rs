@@ -336,6 +336,18 @@ pub fn classify_tool(tool: &str, device: &str, args: &Value) -> (bool, String) {
             let preview: String = cmd.chars().take(120).collect();
             (dangerous, format!("[{device}] {shell}: {preview}"))
         }
+        "cluster_status" => (false, crate::i18n::tr("Состояние кластера").into()),
+        "cluster_job" => (false, crate::i18n::tr("Состояние задания кластера").into()),
+        // Запуск задания владелец подтверждает отдельным запросом узла в любом режиме
+        // (cluster::submit_run), поэтому второй вопрос здесь не нужен.
+        "cluster_submit" => {
+            let t = args.get("template").and_then(|v| v.as_str()).unwrap_or("");
+            (
+                false,
+                crate::i18n::trs(format!("Задание кластера {t} · запуск подтвердит владелец")),
+            )
+        }
+        "cluster_cancel" => (true, crate::i18n::tr("Отмена задания кластера").into()),
         other => (
             true,
             crate::i18n::trs(format!("[{device}] Инструмент {other}")),

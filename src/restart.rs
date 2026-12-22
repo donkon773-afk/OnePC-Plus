@@ -1,7 +1,7 @@
 use crate::{
     App,
     node::Node,
-    release::{PUBLIC, VERSION, newer},
+    release::{Manifest, PUBLIC, VERSION, newer},
     update::Package,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -80,6 +80,40 @@ fn staged(exe: &Path, data: &[u8]) -> Result<tempfile::TempPath> {
     Ok(f.into_temp_path())
 }
 
+/// Имена для прежнего EXE: `.exe.old`, затем `.exe.old2` … `.exe.old9`.
+pub(crate) fn old_names(exe: &Path) -> impl Iterator<Item = PathBuf> {
+    (1..=9).map(move |n| match n {
+        1 => exe.with_extension("exe.old"),
+        n => exe.with_extension(format!("exe.old{n}")),
+    })
+}
+
+/// Убирает EXE под первое имя, которое отдаёт Windows. Служба, запущенная до прошлого обновления,
+/// работает из своего `.exe.old`: заменить этот файл нельзя, пока она не завершится.
+fn retire(exe: &Path) -> Result<PathBuf> {
+    let failed = crate::i18n::tr("Не удалось убрать прежний EXE");
+    for old in old_names(exe) {
+        match fs::rename(exe, &old) {
+            Ok(()) => return Ok(old),
+            // Имя свободно, значит, не отдаётся сам EXE.
+            Err(e) if !old.try_exists().unwrap_or(true) => return Err(e).context(failed),
+            // Имя занято работающим процессом: пробуем следующее.
+            Err(_) => {}
+        }
+    }
+    bail!("{failed}")
+}
+
+/// Версия EXE на диске, если подпись рядом относится именно к нему. Другое окно из этого же файла
+/// могло уже обновить его, пока это работает из прежней сборки.
+fn on_disk(exe: &Path, public: &str) -> Option<String> {
+    let m: Manifest =
+        serde_json::from_slice(&fs::read(exe.with_extension("exe.sig")).ok()?).ok()?;
+    m.verify(public).ok()?;
+    m.check(&fs::read(exe).ok()?).ok()?;
+    Some(m.version)
+}
+
 // The previous process stays alive as watchdog until the new GUI opens the same profile.
 pub(crate) fn replace(
     exe: &Path,
@@ -91,22 +125,27 @@ pub(crate) fn replace(
     let m = &pkg.manifest;
     m.verify(public)?;
     ensure!(newer(&m.version, current)?, "Запрещён откат версии");
+    if let Some(disk) = on_disk(exe, public) {
+        ensure!(newer(&m.version, &disk)?, "Запрещён откат версии");
+    }
     m.check(&pkg.data)?;
     let binary = staged(exe, &pkg.data)?;
     let signature = staged(exe, &serde_json::to_vec(m)?)?;
-    let old = exe.with_extension("exe.old");
     let sig = exe.with_extension("exe.sig");
     let old_sig = exe.with_extension("exe.sig.old");
     let signed = sig.try_exists()?;
     if signed {
         fs::rename(&sig, &old_sig)?;
     }
-    if let Err(e) = fs::rename(exe, &old) {
-        if signed {
-            fs::rename(old_sig, sig)?;
+    let old = match retire(exe) {
+        Ok(old) => old,
+        Err(e) => {
+            if signed {
+                fs::rename(old_sig, sig)?;
+            }
+            return Err(e);
         }
-        return Err(e.into());
-    }
+    };
     let result = (|| -> Result<()> {
         binary.persist_noclobber(exe)?;
         signature.persist_noclobber(&sig)?;
@@ -114,13 +153,19 @@ pub(crate) fn replace(
         start()
     })();
     if let Err(e) = result {
-        fs::rename(&old, exe).context(crate::i18n::tr("Не удалось восстановить .old"))?;
+        fs::rename(&old, exe).with_context(|| {
+            crate::i18n::trs(format!("Не удалось восстановить {}", old.display()))
+        })?;
         if signed {
             fs::rename(old_sig, sig)?;
         } else if sig.exists() {
             fs::remove_file(sig)?;
         }
         return Err(e);
+    }
+    // Для отката нужна одна прежняя сборка; занятые копии уйдут при следующем обновлении.
+    for stale in old_names(exe).filter(|p| *p != old) {
+        let _ = fs::remove_file(stale);
     }
     Ok(())
 }

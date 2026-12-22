@@ -1,12 +1,19 @@
 #![windows_subsystem = "windows"]
 mod actions;
 mod agent;
+mod approval;
 // Модули этапа 6 (голос/вложения) пока не подключены к GUI — GUI делает отдельная часть.
 #[allow(dead_code)]
 mod attach;
+mod audit;
 mod capture;
 mod cas;
 mod cas_net;
+#[cfg(test)]
+mod copy_tests;
+mod cluster;
+mod cluster_tools;
+mod cluster_ui;
 mod codec;
 mod dashboard;
 mod desktop;
@@ -18,6 +25,7 @@ mod settings;
 mod integration;
 mod integration_http;
 mod jobs;
+mod lan;
 mod metrics;
 mod node;
 mod pool;
@@ -27,6 +35,8 @@ mod profile_tests;
 mod programs;
 mod release;
 mod restart;
+// Клиент брокера прав не подключён: программы запускает сам узел, после вопроса владельцу.
+#[allow(dead_code)]
 mod service;
 #[cfg(test)]
 mod service_model;
@@ -116,6 +126,7 @@ struct App {
     output: String,
     busy: bool,
     settings_status: String,
+    cluster_ui: cluster_ui::Panel,
 }
 impl App {
     fn new() -> Self {
@@ -158,6 +169,7 @@ impl App {
             output: String::new(),
             busy: false,
             settings_status: String::new(),
+            cluster_ui: Default::default(),
         }
     }
     fn background(&mut self, work: impl FnOnce(Arc<Node>) -> Message + Send + 'static) {
@@ -259,7 +271,7 @@ impl App {
                     };
                     n.integration.update_remote_stats(p.key, data.clone());
                     if data.is_some() {
-                        let _ = n.refresh_peer_link_state(p);
+                        n.poll_peer_link_state(p);
                     }
                     let _ = tx.send(Ok(Event::Poll(p, data)));
                 });
@@ -467,10 +479,31 @@ fn append(h: &mut History, s: Stats) {
         h.pop_front();
     }
 }
+/// Сколько запрос виден, прежде чем его можно разрешить: он мог появиться под курсором на месте
+/// другого, снятого отправителем, и владелец его ещё не прочёл.
+const READING: f64 = 0.7;
+/// Показан ли этот запрос достаточно долго. Отсчёт начинается заново с каждым новым запросом.
+fn readable(ctx: &egui::Context, q: &Prompt) -> bool {
+    let now = ctx.input(|i| i.time);
+    let shown = ctx.data_mut(|d| {
+        let first = d.get_temp_mut_or_insert_with(egui::Id::new("incoming-shown"), || {
+            (q.key, q.since, now)
+        });
+        if (first.0, first.1) != (q.key, q.since) {
+            *first = (q.key, q.since, now);
+        }
+        now - first.2
+    });
+    if shown < READING {
+        ctx.request_repaint_after(Duration::from_secs_f64(READING - shown));
+    }
+    shown >= READING
+}
 fn incoming(ui: &mut Ui, n: &Node) {
     let mut queue = n.prompts.lock().unwrap();
     queue.retain(|q| q.since.elapsed().as_secs() < 75);
     if let Some(q) = queue.front() {
+        let ready = readable(ui.ctx(), q);
         if q.since.elapsed() < Duration::from_millis(300) {
             ui.ctx()
                 .send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
@@ -483,7 +516,7 @@ fn incoming(ui: &mut Ui, n: &Node) {
         ui.heading(if q.pairing {crate::i18n::tr("Запрос подключения")} else {crate::i18n::tr("Запрос действия")});
         ui.label(crate::i18n::trs(format!("От {} · ждёт подтверждения",q.source)));
         egui::ScrollArea::vertical()
-            .max_height(130.)
+            .max_height(240.)
             .show(ui, |ui| {
                 ui.monospace(&q.request);
             });
@@ -493,22 +526,34 @@ fn incoming(ui: &mut Ui, n: &Node) {
                 decision = Some(None);
             }
             if q.pairing {
-                if ui.button(crate::i18n::tr("Разрешить · мониторинг")).clicked() {
+                if ui
+                    .add_enabled(
+                        ready,
+                        egui::Button::new(crate::i18n::tr("Разрешить · мониторинг")),
+                    )
+                    .clicked()
+                {
                     decision = Some(Some(Access::Monitor));
                 }
                 if ui
                     .add_enabled(
-                        admin(),
+                        ready && admin(),
                         egui::Button::new(crate::i18n::tr("Разрешить · полный")),
                     )
                     .clicked()
                 {
                     decision = Some(Some(Access::Full));
                 }
-                if ui.add_enabled(admin(),egui::Button::new(crate::i18n::tr("Разрешить · полный + управление окнами"))).clicked(){
+                if ui.add_enabled(ready && admin(),egui::Button::new(crate::i18n::tr("Разрешить · полный + управление окнами"))).clicked(){
                     decision=Some(Some(Access::Control));
                 }
-            } else if ui.button(crate::i18n::tr("Разрешить один раз")).clicked() {
+            } else if ui
+                .add_enabled(
+                    ready,
+                    egui::Button::new(crate::i18n::tr("Разрешить один раз")),
+                )
+                .clicked()
+            {
                 decision = Some(Some(Access::Full));
             }
         });
@@ -556,12 +601,9 @@ impl App {
         if let Some(n) = &node {
             n.poll_updates();
             if !self.busy
-                && !n.mode.busy()
-                && !n.integration.has_any_active_workload()
-                && !n.agent.is_active()
                 && !self.desk.active
                 && !self.desk.transferring()
-                && n.prompts.lock().unwrap().is_empty()
+                && !n.occupied()
                 && let Some(pkg) = n.take_update()
             {
                 restart::schedule(n, pkg);
@@ -581,7 +623,7 @@ impl App {
                 ui.heading("OnePC Plus");
                 i18n::picker(ui);
                 if let Some(n) = &node {
-                    ui.colored_label(Color32::LIGHT_GREEN, format!("●  {}", n.id.addr));
+                    ui.colored_label(Color32::LIGHT_GREEN, format!("●  {}", n.id.current()));
                     ui.label(if admin() {
                         crate::i18n::tr("Администратор")
                     } else {
@@ -660,9 +702,13 @@ impl App {
                             ui.horizontal_wrapped(|ui| {
                                 ui.colored_label(
                                     Color32::from_rgb(130, 235, 255),
-                                    crate::i18n::trs(format!(
-                                        "● Действует агент OnePC: {agent_label} · горячая клавиша Ctrl+Alt+F8"
-                                    )),
+                                    crate::i18n::trs(if n.agent.only_cluster() {
+                                        format!("● {agent_label} · горячая клавиша Ctrl+Alt+F8")
+                                    } else {
+                                        format!(
+                                            "● Действует агент OnePC: {agent_label} · горячая клавиша Ctrl+Alt+F8"
+                                        )
+                                    }),
                                 );
                                 if ui.button(crate::i18n::tr("Стоп")).clicked() {
                                     n.agent.stop_all();
@@ -678,7 +724,9 @@ impl App {
         });
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.add_space(4.);
-            ui.label(&self.status);
+            // Пока другой ПК ждёт своего владельца, это важнее прежнего сообщения.
+            let waiting = node.as_ref().and_then(|n| n.waiting_text());
+            ui.label(waiting.as_deref().unwrap_or(&self.status));
             ui.add_space(4.);
         });
         if node.is_some() {
@@ -697,6 +745,7 @@ impl App {
                         crate::i18n::tr("Журнал"),
                         crate::i18n::tr("Агент"),
                         crate::i18n::tr("Настройки"),
+                        crate::i18n::tr("Кластер"),
                     ]
                     .iter()
                     .enumerate()
@@ -735,6 +784,16 @@ impl App {
         if self.tab == 7 {
             // Окно агента ведёт собственную прокрутку журнала и поле ввода внизу.
             self.agent_win.render(ui, &n, Some(n.clone()));
+            return;
+        }
+        if self.tab == 9 {
+            let online: Vec<_> = self
+                .remotes
+                .iter()
+                .filter(|r| r.online)
+                .map(|r| r.peer.key)
+                .collect();
+            self.cluster_ui.render(ui, &n, &online);
             return;
         }
         egui::ScrollArea::vertical()
@@ -818,6 +877,17 @@ impl App {
         }
     }
 }
+/// Иконка окна и панели задач (у EXE своя, из ресурсов — см. build.rs). Без неё eframe ставит значок egui.
+fn window_icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/onepc-plus-64.png"))
+        .expect("assets/onepc-plus-64.png")
+}
+#[test]
+fn window_icon_is_readable() {
+    let icon = window_icon();
+    assert_eq!((icon.width, icon.height), (64, 64));
+}
+
 fn main() -> eframe::Result {
     i18n::init();
     prefs::load();
@@ -836,6 +906,7 @@ fn main() -> eframe::Result {
     service::cli();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
+            .with_icon(window_icon())
             .with_drag_and_drop(false)
             .with_inner_size([1080., 740.])
             .with_min_inner_size([840., 540.]),
@@ -845,6 +916,7 @@ fn main() -> eframe::Result {
         "OnePC Plus",
         options,
         Box::new(|cc| {
+            settings::add_symbols(&cc.egui_ctx);
             settings::apply_look(&cc.egui_ctx);
             let mut app = App::new();
             restart::restore(&mut app)?;

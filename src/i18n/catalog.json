@@ -4014,6 +4014,12 @@
 "uk": "Немає зв'язку"
 },
 {
+"ru": "Адреса узла: {}",
+"kind": "template",
+"en": "Node addresses: {}",
+"uk": "Адреси вузла: {}"
+},
+{
 "ru": "Поиск {}: {}",
 "kind": "template",
 "en": "Search {}: {}",
@@ -8500,5 +8506,1691 @@
 "kind": "plain",
 "en": "Saved",
 "uk": "Збережено"
+},
+{
+"ru": "{} ГиБ",
+"kind": "template",
+"en": "{} GiB",
+"uk": "{} ГіБ"
+},
+{
+"ru": "{} МиБ",
+"kind": "template",
+"en": "{} MiB",
+"uk": "{} МіБ"
+},
+{
+"ru": "Создать новый файл · {}",
+"kind": "template",
+"en": "Create a new file · {}",
+"uk": "Створити новий файл · {}"
+},
+{
+"ru": "размер неизвестен",
+"kind": "plain",
+"en": "size unknown",
+"uk": "розмір невідомий"
+},
+{
+"ru": "Скопировать на этот ПК · файлов: {}, папок: {}, {}. Одно согласие на всё копирование",
+"kind": "template",
+"en": "Copy to this PC · files: {}, folders: {}, {}. One approval for the whole copy",
+"uk": "Скопіювати на цей ПК · файлів: {}, папок: {}, {}. Одна згода на все копіювання"
+},
+{
+"ru": "Владелец ПК {} не ответил за {} с. Повторите и разрешите подключение в OnePC Plus на том ПК",
+"kind": "template",
+"en": "The owner of PC {} did not answer in {} s. Try again and allow the connection in OnePC Plus on that PC",
+"uk": "Власник ПК {} не відповів за {} с. Повторіть і дозвольте підключення в OnePC Plus на тому ПК"
+},
+{
+"ru": "Владелец ПК {} не ответил за {} с. Повторите и нажмите в OnePC Plus на том ПК «Разрешить один раз» или включите там «Доверенная пара»",
+"kind": "template",
+"en": "The owner of PC {} did not answer in {} s. Try again and press “Allow once” in OnePC Plus on that PC, or turn on “Trusted pair” there",
+"uk": "Власник ПК {} не відповів за {} с. Повторіть і натисніть в OnePC Plus на тому ПК «Дозволити один раз» або увімкніть там «Довірена пара»"
+},
+{
+"ru": "Владелец ПК {} не ответил за {} с. Повторите и нажмите в OnePC Plus на том ПК «Разрешить один раз»",
+"kind": "template",
+"en": "The owner of PC {} did not answer in {} s. Try again and press “Allow once” in OnePC Plus on that PC",
+"uk": "Власник ПК {} не відповів за {} с. Повторіть і натисніть в OnePC Plus на тому ПК «Дозволити один раз»"
+},
+{
+"ru": "Нет диска назначения",
+"kind": "plain",
+"en": "The destination drive does not exist",
+"uk": "Немає диска призначення"
+},
+{
+"ru": "Приём файлов с другого ПК",
+"kind": "plain",
+"en": "Receiving files from another PC",
+"uk": "Приймання файлів з іншого ПК"
+},
+{
+"ru": "новые файлы без подтверждения (доверенная пара)",
+"kind": "plain",
+"en": "new files without confirmation (trusted pair)",
+"uk": "нові файли без підтвердження (довірена пара)"
+},
+{
+"ru": "Нужен путь к новому файлу или папке",
+"kind": "plain",
+"en": "A path to a new file or folder is required",
+"uk": "Потрібен шлях до нового файлу або папки"
+},
+{
+"ru": "На диске назначения не хватает места",
+"kind": "plain",
+"en": "Not enough space on the destination drive",
+"uk": "На диску призначення не вистачає місця"
+},
+{
+"ru": "Ждём владельца ПК {}: на том ПК нужно нажать «Разрешить один раз» в OnePC Plus",
+"kind": "template",
+"en": "Waiting for the owner of PC {}: “Allow once” must be pressed in OnePC Plus on that PC",
+"uk": "Чекаємо власника ПК {}: на тому ПК треба натиснути «Дозволити один раз» в OnePC Plus"
+},
+{
+"ru": "Ждём владельца ПК {}: нажмите там «Разрешить один раз» (осталось {} с)",
+"kind": "template",
+"en": "Waiting for the owner of PC {}: press “Allow once” there ({} s left)",
+"uk": "Чекаємо власника ПК {}: натисніть там «Дозволити один раз» (залишилось {} с)"
+},
+{
+"ru": "Файл велик для хранилища блоков",
+"kind": "plain",
+"en": "The file is too large for the block store",
+"uk": "Файл завеликий для сховища блоків"
+},
+{
+"ru": "Запись блоков прервана",
+"kind": "plain",
+"en": "Writing blocks was interrupted",
+"uk": "Запис блоків перервано"
+},
+{
+"ru": "Неверный заголовок блока",
+"kind": "plain",
+"en": "Invalid block header",
+"uk": "Неправильний заголовок блоку"
+},
+{
+"ru": "Неверный сжатый блок",
+"kind": "plain",
+"en": "Invalid compressed block",
+"uk": "Неправильний стиснутий блок"
+},
+{
+"ru": "Неизвестный формат блока",
+"kind": "plain",
+"en": "Unknown block format",
+"uk": "Невідомий формат блоку"
+},
+{
+"ru": "Передача прервана другой стороной",
+"kind": "plain",
+"en": "The transfer was interrupted by the other side",
+"uk": "Передавання перервано іншою стороною"
+},
+{
+"ru": "Копирование прервано, повтор {}: {}",
+"kind": "template",
+"en": "Copying was interrupted, retry {}: {}",
+"uk": "Копіювання перервано, повтор {}: {}"
+},
+{
+"ru": "Блоки идут через этот ПК, напрямую нельзя: {}",
+"kind": "template",
+"en": "Blocks go through this PC, a direct copy is not possible: {}",
+"uk": "Блоки йдуть через цей ПК, напряму не можна: {}"
+},
+{
+"ru": "CasGetBatch({} блоков)",
+"kind": "template",
+"en": "CasGetBatch({} blocks)",
+"uk": "CasGetBatch({} блоків)"
+},
+{
+"ru": "CasPutBatch({} блоков)",
+"kind": "template",
+"en": "CasPutBatch({} blocks)",
+"uk": "CasPutBatch({} блоків)"
+},
+{
+"ru": "Запрос отменён на том ПК",
+"kind": "plain",
+"en": "The request was cancelled on that PC",
+"uk": "Запит скасовано на тому ПК"
+},
+{
+"ru": "Тело запроса превышает {} КиБ.",
+"kind": "template",
+"en": "The request body exceeds {} KiB.",
+"uk": "Тіло запиту перевищує {} КіБ."
+},
+{
+"ru": "Доверенная пара: агент и копирование с этого ПК работают здесь без подтверждений",
+"kind": "plain",
+"en": "Trusted pair: the agent and copying from this PC work here without confirmations",
+"uk": "Довірена пара: агент і копіювання з цього ПК працюють тут без підтверджень"
+},
+{
+"ru": "Без вопросов владельцу выполняются команды и правки файлов агента, запущенного на том ПК, и создаются новые файлы и папки, которые с него копируют. Существующие файлы копирование не заменяет. Удаление и запуск программ вручную по-прежнему спрашивают. Запреты (антивирус, брандмауэр, UAC) действуют всегда. Включайте только для своего ПК.",
+"kind": "plain",
+"en": "Commands and file edits of the agent running on that PC, and new files and folders copied from it, are carried out without asking the owner. Copying does not replace existing files. Deleting files and starting programs by hand still ask. The bans (antivirus, firewall, UAC) always apply. Turn this on only for your own PC.",
+"uk": "Без запитань до власника виконуються команди та правки файлів агента, запущеного на тому ПК, і створюються нові файли та папки, які з нього копіюють. Наявні файли копіювання не замінює. Видалення та запуск програм вручну й далі запитують. Заборони (антивірус, брандмауер, UAC) діють завжди. Вмикайте лише для свого ПК."
+},
+{
+"ru": "Лимит передачи по сети исчерпан",
+"kind": "plain",
+"en": "Network transfer limit reached",
+"uk": "Ліміт передавання мережею вичерпано"
+},
+{
+"ru": "{} отключён · {}\n",
+"kind": "template",
+"en": "{} disconnected · {}\n",
+"uk": "{} відключено · {}\n"
+},
+{
+"ru": "{}Не осталось исполнителей",
+"kind": "template",
+"en": "{}No PCs left to do the work",
+"uk": "{}Не залишилося виконавців"
+},
+{
+"ru": "{} · 0 файлов: с ним задание закончилось бы позже\n",
+"kind": "template",
+"en": "{} · 0 files: the job would have finished later with it\n",
+"uk": "{} · 0 файлів: з ним завдання закінчилося б пізніше\n"
+},
+{
+"ru": "VRAM {}   вся карта: занято {} / {} ГиБ",
+"kind": "template",
+"en": "VRAM {}   whole card: {} / {} GiB used",
+"uk": "VRAM {}   уся карта: зайнято {} / {} ГіБ"
+},
+{
+"ru": "VRAM {}   всего {} ГиБ · занятое всеми программами неизвестно",
+"kind": "template",
+"en": "VRAM {}   {} GiB total · usage by all programs unknown",
+"uk": "VRAM {}   усього {} ГіБ · зайняте всіма програмами невідоме"
+},
+{
+"ru": "Все потоки   {} МБ/с · потоков {}",
+"kind": "template",
+"en": "All threads   {} MB/s · threads {}",
+"uk": "Усі потоки   {} МБ/с · потоків {}"
+},
+{
+"ru": "Все потоки   нет замера · на узле старая версия или замер ещё идёт",
+"kind": "plain",
+"en": "All threads   not measured · old version on the node or still measuring",
+"uk": "Усі потоки   немає заміру · на вузлі стара версія або замір ще триває"
+},
+{
+"ru": "Нет части",
+"kind": "plain",
+"en": "No such part",
+"uk": "Немає частини"
+},
+{
+"ru": "Часть уже готова",
+"kind": "plain",
+"en": "Part already done",
+"uk": "Частина вже готова"
+},
+{
+"ru": "{} · {} частей закодировал процессор, а не видеокарта · {}",
+"kind": "template",
+"en": "{} · {} parts were encoded by the CPU instead of the GPU · {}",
+"uk": "{} · {} частин закодував процесор, а не відеокарта · {}"
+},
+{
+"ru": "Один лучший ПК ({}) закончил бы примерно за {} с, вместе {} с · {}× (расчёт по измеренным скоростям)",
+"kind": "template",
+"en": "The best single PC ({}) would need about {} s, together {} s · {}× (estimate from measured speeds)",
+"uk": "Один найкращий ПК ({}) закінчив би приблизно за {} с, разом {} с · {}× (розрахунок за виміряними швидкостями)"
+},
+{
+"ru": "Часть фрагментов закодировал процессор, поэтому сравнение с одним ПК неточно",
+"kind": "plain",
+"en": "Some parts were encoded by the CPU, so the single-PC comparison is inexact",
+"uk": "Частину фрагментів закодував процесор, тому порівняння з одним ПК неточне"
+},
+{
+"ru": "Кодер",
+"kind": "plain",
+"en": "Encoder",
+"uk": "Кодер"
+},
+{
+"ru": "Процессор (x264)",
+"kind": "plain",
+"en": "CPU (x264)",
+"uk": "Процесор (x264)"
+},
+{
+"ru": "Видеокарта NVIDIA (NVENC)",
+"kind": "plain",
+"en": "NVIDIA GPU (NVENC)",
+"uk": "Відеокарта NVIDIA (NVENC)"
+},
+{
+"ru": "Нужно потоков: {}, есть {}",
+"kind": "template",
+"en": "Threads needed: {}, available {}",
+"uk": "Потрібно потоків: {}, є {}"
+},
+{
+"ru": "Нужно свободной ОЗУ {} ГиБ, есть {}",
+"kind": "template",
+"en": "Free RAM needed: {} GiB, available {}",
+"uk": "Потрібно вільної ОЗП {} ГіБ, є {}"
+},
+{
+"ru": "Нужно видеопамяти {} ГиБ, есть {}",
+"kind": "template",
+"en": "VRAM needed: {} GiB, available {}",
+"uk": "Потрібно відеопам'яті {} ГіБ, є {}"
+},
+{
+"ru": "Нужна видеокарта NVIDIA",
+"kind": "plain",
+"en": "An NVIDIA GPU is required",
+"uk": "Потрібна відеокарта NVIDIA"
+},
+{
+"ru": "Замер канала уже идёт",
+"kind": "plain",
+"en": "A link measurement is already running",
+"uk": "Замір каналу вже триває"
+},
+{
+"ru": "Кластер · замер канала",
+"kind": "plain",
+"en": "Cluster · link measurement",
+"uk": "Кластер · замір каналу"
+},
+{
+"ru": "Кластер · список связей",
+"kind": "plain",
+"en": "Cluster · list of links",
+"uk": "Кластер · список зв'язків"
+},
+{
+"ru": "Кластер · замер канала до {}",
+"kind": "template",
+"en": "Cluster · link measurement to {}",
+"uk": "Кластер · замір каналу до {}"
+},
+{
+"ru": "Кластер · возможности узла",
+"kind": "plain",
+"en": "Cluster · node capabilities",
+"uk": "Кластер · можливості вузла"
+},
+{
+"ru": "Кластер · задание «{}» · шаблон {}",
+"kind": "template",
+"en": "Cluster · job “{}” · template {}",
+"uk": "Кластер · завдання «{}» · шаблон {}"
+},
+{
+"ru": "Разрешить заданию «{}» запускать здесь программу до отключения? Только доверенные данные и программы.\n{}",
+"kind": "template",
+"en": "Allow job “{}” to run this program here until it disconnects? Trusted data and programs only.\n{}",
+"uk": "Дозволити завданню «{}» запускати тут програму до відключення? Лише довірені дані та програми.\n{}"
+},
+{
+"ru": "батарея без сети или полноэкранная игра",
+"kind": "plain",
+"en": "on battery power or a full-screen game is running",
+"uk": "батарея без мережі або повноекранна гра"
+},
+{
+"ru": "Кластер · шаблон {} разрешён · {}",
+"kind": "template",
+"en": "Cluster · template {} allowed · {}",
+"uk": "Кластер · шаблон {} дозволено · {}"
+},
+{
+"ru": "Кластер · шаблон {} отключён",
+"kind": "template",
+"en": "Cluster · template {} turned off",
+"uk": "Кластер · шаблон {} вимкнено"
+},
+{
+"ru": "Этот ПК не сопряжён с указанным",
+"kind": "plain",
+"en": "This PC is not paired with the requested one",
+"uk": "Цей ПК не сполучений із вказаним"
+},
+{
+"ru": "Шаблон «{}» не разрешён на этом ПК",
+"kind": "template",
+"en": "Template “{}” is not allowed on this PC",
+"uk": "Шаблон «{}» не дозволено на цьому ПК"
+},
+{
+"ru": "Шаблону нужны пути этого ПК: владелец включает его на вкладке «Кластер»",
+"kind": "plain",
+"en": "The template needs paths on this PC: its owner turns it on in the Cluster tab",
+"uk": "Шаблону потрібні шляхи цього ПК: власник вмикає його на вкладці «Кластер»"
+},
+{
+"ru": "Шаблон отключён владельцем",
+"kind": "plain",
+"en": "The owner turned the template off",
+"uk": "Шаблон вимкнув власник"
+},
+{
+"ru": "Слишком много сеансов кластера",
+"kind": "plain",
+"en": "Too many cluster sessions",
+"uk": "Забагато сеансів кластера"
+},
+{
+"ru": "Вход части не подходит шаблону",
+"kind": "plain",
+"en": "The part input does not fit the template",
+"uk": "Вхід частини не підходить шаблону"
+},
+{
+"ru": "Вход части не найден",
+"kind": "plain",
+"en": "Part input not found",
+"uk": "Вхід частини не знайдено"
+},
+{
+"ru": "{} · кластер «{}» · часть {}",
+"kind": "template",
+"en": "{} · cluster “{}” · part {}",
+"uk": "{} · кластер «{}» · частина {}"
+},
+{
+"ru": "«{}» · часть {}",
+"kind": "template",
+"en": "“{}” · part {}",
+"uk": "«{}» · частина {}"
+},
+{
+"ru": "Задание отменено отправителем",
+"kind": "plain",
+"en": "The sender cancelled the job",
+"uk": "Завдання скасував відправник"
+},
+{
+"ru": "Вход части слишком большой",
+"kind": "plain",
+"en": "The part input is too large",
+"uk": "Вхід частини завеликий"
+},
+{
+"ru": "На диске мало места для входа части",
+"kind": "plain",
+"en": "Not enough disk space for the part input",
+"uk": "На диску мало місця для входу частини"
+},
+{
+"ru": "Неверное имя файла",
+"kind": "plain",
+"en": "Invalid file name",
+"uk": "Неправильне ім'я файлу"
+},
+{
+"ru": "Вход части больше объявленного",
+"kind": "plain",
+"en": "The part input is larger than declared",
+"uk": "Вхід частини більший за оголошений"
+},
+{
+"ru": "Неожиданный ответ узла",
+"kind": "plain",
+"en": "Unexpected reply from the node",
+"uk": "Неочікувана відповідь вузла"
+},
+{
+"ru": "Нет ПК с полным доступом",
+"kind": "plain",
+"en": "No PCs with full access",
+"uk": "Немає ПК з повним доступом"
+},
+{
+"ru": "Слишком сложный образец имени",
+"kind": "plain",
+"en": "The name pattern is too complex",
+"uk": "Занадто складний зразок імені"
+},
+{
+"ru": "Ничего не найдено: {}",
+"kind": "template",
+"en": "Nothing found: {}",
+"uk": "Нічого не знайдено: {}"
+},
+{
+"ru": "Файл задания не разобран",
+"kind": "plain",
+"en": "The job file could not be read",
+"uk": "Файл завдання не розібрано"
+},
+{
+"ru": "Нет шаблона {}",
+"kind": "template",
+"en": "No template {}",
+"uk": "Немає шаблону {}"
+},
+{
+"ru": "Настройка {} должна быть строкой или числом",
+"kind": "template",
+"en": "Setting {} must be text or a number",
+"uk": "Налаштування {} має бути рядком або числом"
+},
+{
+"ru": "Укажите папку результата; создаётся только последняя папка пути",
+"kind": "plain",
+"en": "Choose a result folder; only the last folder of the path is created",
+"uk": "Вкажіть папку результату; створюється лише остання папка шляху"
+},
+{
+"ru": "шаблон не разрешён на этом ПК",
+"kind": "plain",
+"en": "the template is not allowed on this PC",
+"uk": "шаблон не дозволено на цьому ПК"
+},
+{
+"ru": "Ни один ПК не может выполнить задание\n{}",
+"kind": "template",
+"en": "No PC can run this job\n{}",
+"uk": "Жоден ПК не може виконати завдання\n{}"
+},
+{
+"ru": "Слишком много заданий одновременно",
+"kind": "plain",
+"en": "Too many jobs at once",
+"uk": "Забагато завдань одночасно"
+},
+{
+"ru": "Кластер · задание «{}» · {} частей · шаблон {}",
+"kind": "template",
+"en": "Cluster · job “{}” · {} parts · template {}",
+"uk": "Кластер · завдання «{}» · {} частин · шаблон {}"
+},
+{
+"ru": "{} · задание кластера «{}» · частей {} · ПК: {} · результат в {}",
+"kind": "template",
+"en": "{} · cluster job “{}” · parts {} · PCs: {} · results in {}",
+"uk": "{} · завдання кластера «{}» · частин {} · ПК: {} · результат у {}"
+},
+{
+"ru": "Задание отменено",
+"kind": "plain",
+"en": "Job cancelled",
+"uk": "Завдання скасовано"
+},
+{
+"ru": "{} ждёт · {}",
+"kind": "template",
+"en": "{} is waiting · {}",
+"uk": "{} чекає · {}"
+},
+{
+"ru": "{} отключён · {}",
+"kind": "template",
+"en": "{} disconnected · {}",
+"uk": "{} відключено · {}"
+},
+{
+"ru": "Часть {} затянулась, её повторяет {}",
+"kind": "template",
+"en": "Part {} is taking long, {} repeats it",
+"uk": "Частина {} затягнулася, її повторює {}"
+},
+{
+"ru": "{} · часть {} · ошибка · {}",
+"kind": "template",
+"en": "{} · part {} · error · {}",
+"uk": "{} · частина {} · помилка · {}"
+},
+{
+"ru": "{} отключён · часть {} возвращена в очередь · {}",
+"kind": "template",
+"en": "{} disconnected · part {} returned to the queue · {}",
+"uk": "{} відключено · частину {} повернуто в чергу · {}"
+},
+{
+"ru": "Входной файл изменился во время задания",
+"kind": "plain",
+"en": "An input file changed during the job",
+"uk": "Вхідний файл змінився під час завдання"
+},
+{
+"ru": "Результат слишком большой",
+"kind": "plain",
+"en": "The result is too large",
+"uk": "Результат завеликий"
+},
+{
+"ru": "хеш результата не совпал, результат отброшен",
+"kind": "plain",
+"en": "the result hash did not match, result discarded",
+"uk": "хеш результату не збігся, результат відкинуто"
+},
+{
+"ru": "Результат {} не записан · {}",
+"kind": "template",
+"en": "Result {} was not written · {}",
+"uk": "Результат {} не записано · {}"
+},
+{
+"ru": "{} · часть {} · код выхода {} · {}",
+"kind": "template",
+"en": "{} · part {} · exit code {} · {}",
+"uk": "{} · частина {} · код виходу {} · {}"
+},
+{
+"ru": "Задание остановлено · {}",
+"kind": "template",
+"en": "Job stopped · {}",
+"uk": "Завдання зупинено · {}"
+},
+{
+"ru": "Кластер · задание «{}» · {} · {} из {} частей",
+"kind": "template",
+"en": "Cluster · job “{}” · {} · {} of {} parts",
+"uk": "Кластер · завдання «{}» · {} · {} із {} частин"
+},
+{
+"ru": "выполняется",
+"kind": "plain",
+"en": "running",
+"uk": "виконується"
+},
+{
+"ru": "готово",
+"kind": "plain",
+"en": "done",
+"uk": "готово"
+},
+{
+"ru": "остановлено из-за ошибки",
+"kind": "plain",
+"en": "stopped by an error",
+"uk": "зупинено через помилку"
+},
+{
+"ru": "отменено",
+"kind": "plain",
+"en": "cancelled",
+"uk": "скасовано"
+},
+{
+"ru": "Вход не подходит шаблону: {}",
+"kind": "template",
+"en": "The input does not fit the template: {}",
+"uk": "Вхід не підходить шаблону: {}"
+},
+{
+"ru": "Этому шаблону входные файлы не нужны",
+"kind": "plain",
+"en": "This template takes no input files",
+"uk": "Цьому шаблону вхідні файли не потрібні"
+},
+{
+"ru": "Укажите входные файлы или папки",
+"kind": "plain",
+"en": "Choose input files or folders",
+"uk": "Вкажіть вхідні файли або папки"
+},
+{
+"ru": "Номера частей работают с одним входом или без него",
+"kind": "plain",
+"en": "Numbered parts work with one input or none",
+"uk": "Номери частин працюють з одним входом або без нього"
+},
+{
+"ru": "Укажите число частей",
+"kind": "plain",
+"en": "Set the number of parts",
+"uk": "Вкажіть кількість частин"
+},
+{
+"ru": "Одинаковые имена входов",
+"kind": "plain",
+"en": "Inputs have identical names",
+"uk": "Однакові імена входів"
+},
+{
+"ru": "Файл уже есть в папке результата: {}",
+"kind": "template",
+"en": "The file already exists in the result folder: {}",
+"uk": "Файл уже є в папці результату: {}"
+},
+{
+"ru": "Все результаты уже есть",
+"kind": "plain",
+"en": "All results already exist",
+"uk": "Усі результати вже є"
+},
+{
+"ru": "Шаблон слишком большой",
+"kind": "plain",
+"en": "The template is too large",
+"uk": "Шаблон завеликий"
+},
+{
+"ru": "Имя шаблона: латинские буквы, цифры и дефис",
+"kind": "plain",
+"en": "Template name: Latin letters, digits and hyphens",
+"uk": "Ім'я шаблону: латинські літери, цифри та дефіс"
+},
+{
+"ru": "Программа шаблона — имя EXE без пути",
+"kind": "plain",
+"en": "The template program is an EXE name without a path",
+"uk": "Програма шаблону — ім'я EXE без шляху"
+},
+{
+"ru": "Оболочки и запускатели сценариев в шаблонах запрещены",
+"kind": "plain",
+"en": "Shells and script launchers are not allowed in templates",
+"uk": "Оболонки та засоби запуску сценаріїв у шаблонах заборонені"
+},
+{
+"ru": "Неверное имя настройки шаблона: {}",
+"kind": "template",
+"en": "Invalid template setting name: {}",
+"uk": "Неправильне ім'я налаштування шаблону: {}"
+},
+{
+"ru": "Неизвестная подстановка {{{}}}",
+"kind": "template",
+"en": "Unknown placeholder {{{}}}",
+"uk": "Невідома підстановка {{{}}}"
+},
+{
+"ru": "Подстановка {{in}} нужна тогда и только тогда, когда у шаблона есть вход",
+"kind": "template",
+"en": "The {{in}} placeholder is needed only when the template has an input, and always then",
+"uk": "Підстановка {{in}} потрібна тоді й лише тоді, коли шаблон має вхід"
+},
+{
+"ru": "Нужна подстановка {{out}} или запись вывода программы",
+"kind": "template",
+"en": "Either the {{out}} placeholder or capture of the program output is needed",
+"uk": "Потрібна підстановка {{out}} або запис виводу програми"
+},
+{
+"ru": "У шаблона нет настройки {}",
+"kind": "template",
+"en": "The template has no setting {}",
+"uk": "Шаблон не має налаштування {}"
+},
+{
+"ru": "Недопустимое значение настройки {}: {}",
+"kind": "template",
+"en": "Value not allowed for setting {}: {}",
+"uk": "Неприпустиме значення налаштування {}: {}"
+},
+{
+"ru": "Незакрытая скобка в аргументе шаблона",
+"kind": "plain",
+"en": "Unclosed brace in a template argument",
+"uk": "Незакрита дужка в аргументі шаблону"
+},
+{
+"ru": "FFmpeg: видео в H.264 (процессор)",
+"kind": "plain",
+"en": "FFmpeg: video to H.264 (CPU)",
+"uk": "FFmpeg: відео в H.264 (процесор)"
+},
+{
+"ru": "Много файлов. Один длинный файл быстрее считать в «Рабочий стол» → «Расчёты»: там он делится на части.",
+"kind": "plain",
+"en": "For many files. One long file is faster in Desktop → Computations, which splits it into parts.",
+"uk": "Багато файлів. Один довгий файл швидше рахувати в «Робочий стіл» → «Розрахунки»: там він ділиться на частини."
+},
+{
+"ru": "FFmpeg: видео в H.264 (видеокарта NVIDIA)",
+"kind": "plain",
+"en": "FFmpeg: video to H.264 (NVIDIA GPU)",
+"uk": "FFmpeg: відео в H.264 (відеокарта NVIDIA)"
+},
+{
+"ru": "Без видеокарты NVIDIA этот ПК честно откажется, а не подменит кодер.",
+"kind": "plain",
+"en": "A PC without an NVIDIA GPU declines instead of switching the encoder.",
+"uk": "Без відеокарти NVIDIA цей ПК чесно відмовиться, а не підмінить кодер."
+},
+{
+"ru": "Blender: кадры анимации",
+"kind": "plain",
+"en": "Blender: animation frames",
+"uk": "Blender: кадри анімації"
+},
+{
+"ru": "Сцена передаётся каждому ПК один раз. Текстуры упакуйте в .blend: внешние файлы не передаются.",
+"kind": "plain",
+"en": "The scene is sent to each PC once. Pack textures into the .blend: external files are not sent.",
+"uk": "Сцена передається кожному ПК один раз. Текстури запакуйте в .blend: зовнішні файли не передаються."
+},
+{
+"ru": "7-Zip: архив каждой папки",
+"kind": "plain",
+"en": "7-Zip: an archive of each folder",
+"uk": "7-Zip: архів кожної папки"
+},
+{
+"ru": "Полезно при сильном сжатии: быстрое сжатие медленнее самой передачи по сети.",
+"kind": "plain",
+"en": "Useful with strong compression: with fast compression the network transfer takes longer than the work.",
+"uk": "Корисно за сильного стиснення: за швидкого передавання мережею довше за саму роботу."
+},
+{
+"ru": "pytest: тесты по группам",
+"kind": "plain",
+"en": "pytest: tests in groups",
+"uk": "pytest: тести групами"
+},
+{
+"ru": "Нужен плагин pytest-split. На каждом ПК должна лежать та же версия проекта.",
+"kind": "plain",
+"en": "Needs the pytest-split plugin. Every PC must have the same version of the project.",
+"uk": "Потрібен плагін pytest-split. На кожному ПК має бути та сама версія проєкту."
+},
+{
+"ru": "папка проекта на этом ПК",
+"kind": "plain",
+"en": "project folder on this PC",
+"uk": "папка проєкту на цьому ПК"
+},
+{
+"ru": "cargo-nextest: тесты по группам",
+"kind": "plain",
+"en": "cargo-nextest: tests in groups",
+"uk": "cargo-nextest: тести групами"
+},
+{
+"ru": "Каждый ПК собирает проект сам, поэтому выгодно только при долгих тестах.",
+"kind": "plain",
+"en": "Each PC builds the project itself, so this pays off only with long tests.",
+"uk": "Кожен ПК збирає проєкт сам, тому вигідно лише за довгих тестів."
+},
+{
+"ru": "whisper.cpp: расшифровка записей",
+"kind": "plain",
+"en": "whisper.cpp: transcribe recordings",
+"uk": "whisper.cpp: розшифрування записів"
+},
+{
+"ru": "Файл модели должен лежать на каждом ПК.",
+"kind": "plain",
+"en": "The model file must be present on every PC.",
+"uk": "Файл моделі має бути на кожному ПК."
+},
+{
+"ru": "файл модели на этом ПК",
+"kind": "plain",
+"en": "model file on this PC",
+"uk": "файл моделі на цьому ПК"
+},
+{
+"ru": "llama.cpp: ответ модели на каждый файл",
+"kind": "plain",
+"en": "llama.cpp: a model answer for each file",
+"uk": "llama.cpp: відповідь моделі на кожен файл"
+},
+{
+"ru": "Целая модель работает на каждом ПК. Одну модель на несколько ПК делит BlackFox Link.",
+"kind": "plain",
+"en": "Each PC runs the whole model. BlackFox Link splits one model across several PCs.",
+"uk": "Ціла модель працює на кожному ПК. Одну модель на кілька ПК ділить BlackFox Link."
+},
+{
+"ru": "Укажите полный путь к {}",
+"kind": "template",
+"en": "Give the full path to {}",
+"uk": "Вкажіть повний шлях до {}"
+},
+{
+"ru": "Укажите: {}",
+"kind": "template",
+"en": "Please set: {}",
+"uk": "Вкажіть: {}"
+},
+{
+"ru": "Программа не найдена: {}",
+"kind": "template",
+"en": "Program not found: {}",
+"uk": "Програму не знайдено: {}"
+},
+{
+"ru": "Не найдено: {}",
+"kind": "template",
+"en": "Not found: {}",
+"uk": "Не знайдено: {}"
+},
+{
+"ru": "Нет входа части",
+"kind": "plain",
+"en": "The part has no input",
+"uk": "Немає входу частини"
+},
+{
+"ru": "Настройка шаблона не задана",
+"kind": "plain",
+"en": "A template setting is not set",
+"uk": "Налаштування шаблону не задано"
+},
+{
+"ru": "Не удалось создать группу процессов",
+"kind": "plain",
+"en": "Could not create a process group",
+"uk": "Не вдалося створити групу процесів"
+},
+{
+"ru": "Запуск {}",
+"kind": "template",
+"en": "Starting {}",
+"uk": "Запуск {}"
+},
+{
+"ru": "Превышено время части: {} с",
+"kind": "template",
+"en": "The part ran out of time: {} s",
+"uk": "Перевищено час частини: {} с"
+},
+{
+"ru": "Программа вывела больше 1 ГиБ текста",
+"kind": "plain",
+"en": "The program printed more than 1 GiB of text",
+"uk": "Програма вивела понад 1 ГіБ тексту"
+},
+{
+"ru": "{} · код {}",
+"kind": "template",
+"en": "{} · code {}",
+"uk": "{} · код {}"
+},
+{
+"ru": "{} · код {} · {}",
+"kind": "template",
+"en": "{} · code {} · {}",
+"uk": "{} · код {} · {}"
+},
+{
+"ru": "Программа не создала файл результата",
+"kind": "plain",
+"en": "The program did not create a result file",
+"uk": "Програма не створила файл результату"
+},
+{
+"ru": "Результат пуст",
+"kind": "plain",
+"en": "The result is empty",
+"uk": "Результат порожній"
+},
+{
+"ru": "только что",
+"kind": "plain",
+"en": "just now",
+"uk": "щойно"
+},
+{
+"ru": "{} мин назад",
+"kind": "template",
+"en": "{} min ago",
+"uk": "{} хв тому"
+},
+{
+"ru": "{} ч назад",
+"kind": "template",
+"en": "{} h ago",
+"uk": "{} год тому"
+},
+{
+"ru": "{} дн назад",
+"kind": "template",
+"en": "{} d ago",
+"uk": "{} дн тому"
+},
+{
+"ru": "⬆ {} · ⬇ {} Мбит/с",
+"kind": "template",
+"en": "⬆ {} · ⬇ {} Mbit/s",
+"uk": "⬆ {} · ⬇ {} Мбіт/с"
+},
+{
+"ru": "⬆ {} Мбит/с",
+"kind": "template",
+"en": "⬆ {} Mbit/s",
+"uk": "⬆ {} Мбіт/с"
+},
+{
+"ru": "{} мс · {}",
+"kind": "template",
+"en": "{} ms · {}",
+"uk": "{} мс · {}"
+},
+{
+"ru": "Кластер",
+"kind": "plain",
+"en": "Cluster",
+"uk": "Кластер"
+},
+{
+"ru": "Каждый ПК получает целую часть работы: файл, кадр, группу тестов. Одну обычную программу или игру на несколько ПК разделить нельзя.",
+"kind": "plain",
+"en": "Each PC gets a whole piece of work: a file, a frame, a group of tests. One ordinary program or game cannot be split across PCs.",
+"uk": "Кожен ПК отримує цілу частину роботи: файл, кадр, групу тестів. Одну звичайну програму або гру на кілька ПК розділити не можна."
+},
+{
+"ru": "Этот ПК считает для другого: {}",
+"kind": "template",
+"en": "This PC is working for another one: {}",
+"uk": "Цей ПК рахує для іншого: {}"
+},
+{
+"ru": "Замерить каналы",
+"kind": "plain",
+"en": "Measure links",
+"uk": "Заміряти канали"
+},
+{
+"ru": "Замер каналов: ПК проверяются по одному…",
+"kind": "plain",
+"en": "Measuring links: PCs are tested one at a time…",
+"uk": "Замір каналів: ПК перевіряються по одному…"
+},
+{
+"ru": "Каналы замерены",
+"kind": "plain",
+"en": "Links measured",
+"uk": "Канали заміряно"
+},
+{
+"ru": "Замер не удался · {}",
+"kind": "template",
+"en": "Measurement failed · {}",
+"uk": "Замір не вдався · {}"
+},
+{
+"ru": "Добавьте ПК с полным доступом на вкладке «Устройства».",
+"kind": "plain",
+"en": "Add a PC with full access in the Devices tab.",
+"uk": "Додайте ПК з повним доступом на вкладці «Пристрої»."
+},
+{
+"ru": "Задания",
+"kind": "plain",
+"en": "Jobs",
+"uk": "Завдання"
+},
+{
+"ru": "Отменить",
+"kind": "plain",
+"en": "Cancel",
+"uk": "Скасувати"
+},
+{
+"ru": "Сообщения · {}",
+"kind": "template",
+"en": "Messages · {}",
+"uk": "Повідомлення · {}"
+},
+{
+"ru": "Новое задание",
+"kind": "plain",
+"en": "New job",
+"uk": "Нове завдання"
+},
+{
+"ru": "Частей {} · ПК: {}",
+"kind": "template",
+"en": "Parts {} · PCs: {}",
+"uk": "Частин {} · ПК: {}"
+},
+{
+"ru": "Запустить",
+"kind": "plain",
+"en": "Start",
+"uk": "Запустити"
+},
+{
+"ru": "Задание не запущено",
+"kind": "plain",
+"en": "Job not started",
+"uk": "Завдання не запущено"
+},
+{
+"ru": "Задание запущено",
+"kind": "plain",
+"en": "Job started",
+"uk": "Завдання запущено"
+},
+{
+"ru": "Файл задания (JSON)",
+"kind": "plain",
+"en": "Job file (JSON)",
+"uk": "Файл завдання (JSON)"
+},
+{
+"ru": "Загрузить",
+"kind": "plain",
+"en": "Load",
+"uk": "Завантажити"
+},
+{
+"ru": "Папки · полный путь в каждой строке, в конце можно * и ?",
+"kind": "plain",
+"en": "Folders · one full path per line, * and ? allowed at the end",
+"uk": "Папки · повний шлях у кожному рядку, наприкінці можна * і ?"
+},
+{
+"ru": "Файлы · полный путь в каждой строке, в конце можно * и ?",
+"kind": "plain",
+"en": "Files · one full path per line, * and ? allowed at the end",
+"uk": "Файли · повний шлях у кожному рядку, наприкінці можна * і ?"
+},
+{
+"ru": "Первый номер",
+"kind": "plain",
+"en": "First number",
+"uk": "Перший номер"
+},
+{
+"ru": "Папка результата",
+"kind": "plain",
+"en": "Result folder",
+"uk": "Папка результату"
+},
+{
+"ru": "Нужно потоков",
+"kind": "plain",
+"en": "Threads needed",
+"uk": "Потрібно потоків"
+},
+{
+"ru": "ОЗУ, ГиБ",
+"kind": "plain",
+"en": "RAM, GiB",
+"uk": "ОЗП, ГіБ"
+},
+{
+"ru": "Видеопамять, ГиБ",
+"kind": "plain",
+"en": "VRAM, GiB",
+"uk": "Відеопам'ять, ГіБ"
+},
+{
+"ru": "Время части, с",
+"kind": "plain",
+"en": "Time per part, s",
+"uk": "Час частини, с"
+},
+{
+"ru": "Повторов при ошибке",
+"kind": "plain",
+"en": "Retries after an error",
+"uk": "Повторів після помилки"
+},
+{
+"ru": "Предел передачи, МиБ (0 — без предела)",
+"kind": "plain",
+"en": "Transfer limit, MiB (0 — no limit)",
+"uk": "Межа передавання, МіБ (0 — без межі)"
+},
+{
+"ru": "Повторять затянувшуюся часть на свободном ПК",
+"kind": "plain",
+"en": "Repeat a slow part on an idle PC",
+"uk": "Повторювати затягнуту частину на вільному ПК"
+},
+{
+"ru": "Пропускать части, результат которых уже есть",
+"kind": "plain",
+"en": "Skip parts that already have a result",
+"uk": "Пропускати частини, результат яких уже є"
+},
+{
+"ru": "Спросить владельца там, где программа не разрешена заранее",
+"kind": "plain",
+"en": "Ask the owner where the program is not allowed in advance",
+"uk": "Запитати власника там, де програму не дозволено заздалегідь"
+},
+{
+"ru": "Проверить и запустить…",
+"kind": "plain",
+"en": "Check and start…",
+"uk": "Перевірити й запустити…"
+},
+{
+"ru": "Проверка ПК…",
+"kind": "plain",
+"en": "Checking PCs…",
+"uk": "Перевірка ПК…"
+},
+{
+"ru": "Скопировать как JSON",
+"kind": "plain",
+"en": "Copy as JSON",
+"uk": "Скопіювати як JSON"
+},
+{
+"ru": "Скопировано",
+"kind": "plain",
+"en": "Copied",
+"uk": "Скопійовано"
+},
+{
+"ru": "Файл задания загружен",
+"kind": "plain",
+"en": "Job file loaded",
+"uk": "Файл завдання завантажено"
+},
+{
+"ru": "Программы, разрешённые на этом ПК",
+"kind": "plain",
+"en": "Programs allowed on this PC",
+"uk": "Програми, дозволені на цьому ПК"
+},
+{
+"ru": "Другие ПК с полным доступом смогут запускать здесь включённые программы без вопросов, только с показанными аргументами. Выключить можно в любой момент — идущая часть остановится.",
+"kind": "plain",
+"en": "Other PCs with full access can run the enabled programs here without asking, only with the arguments shown. You can turn one off at any time — the running part stops.",
+"uk": "Інші ПК з повним доступом зможуть запускати тут увімкнені програми без запитань, лише з показаними аргументами. Вимкнути можна будь-коли — частина, що виконується, зупиниться."
+},
+{
+"ru": "программа или путь не найдены",
+"kind": "plain",
+"en": "program or path not found",
+"uk": "програму або шлях не знайдено"
+},
+{
+"ru": "установлена",
+"kind": "plain",
+"en": "installed",
+"uk": "встановлено"
+},
+{
+"ru": "программа не найдена",
+"kind": "plain",
+"en": "program not found",
+"uk": "програму не знайдено"
+},
+{
+"ru": "Разрешить на этом ПК",
+"kind": "plain",
+"en": "Allow on this PC",
+"uk": "Дозволити на цьому ПК"
+},
+{
+"ru": "Собственный шаблон: файл JSON с полями id, program, args, ext, input",
+"kind": "plain",
+"en": "Your own template: a JSON file with the fields id, program, args, ext, input",
+"uk": "Власний шаблон: файл JSON із полями id, program, args, ext, input"
+},
+{
+"ru": "Файл шаблона",
+"kind": "plain",
+"en": "Template file",
+"uk": "Файл шаблону"
+},
+{
+"ru": "не замерено",
+"kind": "plain",
+"en": "not measured",
+"uk": "не заміряно"
+},
+{
+"ru": "не в сети",
+"kind": "plain",
+"en": "offline",
+"uk": "не в мережі"
+},
+{
+"ru": "CPU {}% · ОЗУ {} / {} ГиБ",
+"kind": "template",
+"en": "CPU {}% · RAM {} / {} GiB",
+"uk": "CPU {}% · ОЗП {} / {} ГіБ"
+},
+{
+"ru": "занят: игра или питание от батареи",
+"kind": "plain",
+"en": "busy: a game or battery power",
+"uk": "зайнятий: гра або живлення від батареї"
+},
+{
+"ru": "Видеопамять {} / {} ГиБ",
+"kind": "template",
+"en": "VRAM {} / {} GiB",
+"uk": "Відеопам'ять {} / {} ГіБ"
+},
+{
+"ru": "Видеопамять {} ГиБ",
+"kind": "template",
+"en": "VRAM {} GiB",
+"uk": "Відеопам'ять {} ГіБ"
+},
+{
+"ru": "осталось около {}",
+"kind": "template",
+"en": "about {} left",
+"uk": "залишилося близько {}"
+},
+{
+"ru": "{} из {}",
+"kind": "template",
+"en": "{} of {}",
+"uk": "{} із {}"
+},
+{
+"ru": "готово {} · в работе {}",
+"kind": "template",
+"en": "done {} · in progress {}",
+"uk": "готово {} · у роботі {}"
+},
+{
+"ru": " · сеть {} МиБ за {} с",
+"kind": "template",
+"en": " · network {} MiB in {} s",
+"uk": " · мережа {} МіБ за {} с"
+},
+{
+"ru": "Один {} справился бы за {} · вместе в {} раза быстрее (расчёт по скоростям этого задания)",
+"kind": "template",
+"en": "{} alone would need {} · together {}× faster (estimate from the speeds in this job)",
+"uk": "Один {} впорався б за {} · разом у {} раза швидше (розрахунок за швидкостями цього завдання)"
+},
+{
+"ru": "Один {} справился бы за {} · вместе вышло не быстрее (расчёт по скоростям этого задания)",
+"kind": "template",
+"en": "{} alone would need {} · together it was no faster (estimate from the speeds in this job)",
+"uk": "Один {} впорався б за {} · разом вийшло не швидше (розрахунок за швидкостями цього завдання)"
+},
+{
+"ru": "Скорости ПК станут известны после первых частей",
+"kind": "plain",
+"en": "PC speeds will be known after the first parts",
+"uk": "Швидкості ПК стануть відомі після перших частин"
+},
+{
+"ru": "Уже были готовы: {}",
+"kind": "template",
+"en": "Already done before: {}",
+"uk": "Уже були готові: {}"
+},
+{
+"ru": "С ошибками в результате: {}",
+"kind": "template",
+"en": "Results with errors: {}",
+"uk": "З помилками в результаті: {}"
+},
+{
+"ru": "Задание не найдено",
+"kind": "plain",
+"en": "Job not found",
+"uk": "Завдання не знайдено"
+},
+{
+"ru": "Приложение",
+"kind": "plain",
+"en": "Application",
+"uk": "Застосунок"
+},
+{
+"ru": "Кластер OnePC: ПК, каналы между ними, шаблоны программ и задания. Вызови перед cluster_submit.",
+"kind": "plain",
+"en": "OnePC cluster: PCs, the links between them, program templates and jobs. Call it before cluster_submit.",
+"uk": "Кластер OnePC: ПК, канали між ними, шаблони програм і завдання. Виклич перед cluster_submit."
+},
+{
+"ru": "Раздать работу внешней программы нескольким ПК: каждый файл, кадр или группа тестов целиком считается на одном ПК. Запуск подтверждает владелец. Одну программу на несколько ПК разделить нельзя.",
+"kind": "plain",
+"en": "Spread the work of an external program over several PCs: each file, frame or test group runs whole on one PC. The owner confirms the start. One program cannot be split across PCs.",
+"uk": "Роздати роботу зовнішньої програми кільком ПК: кожен файл, кадр або група тестів цілком рахується на одному ПК. Запуск підтверджує власник. Одну програму на кілька ПК розділити не можна."
+},
+{
+"ru": "Состояние задания кластера: части по ПК, остаток времени, сравнение с одним лучшим ПК, сообщения и результаты.",
+"kind": "plain",
+"en": "State of a cluster job: parts per PC, time left, comparison with the best single PC, messages and results.",
+"uk": "Стан завдання кластера: частини по ПК, залишок часу, порівняння з одним найкращим ПК, повідомлення та результати."
+},
+{
+"ru": "Отменить задание кластера: программы останавливаются на всех ПК, готовые результаты остаются.",
+"kind": "plain",
+"en": "Cancel a cluster job: programs stop on all PCs, finished results stay.",
+"uk": "Скасувати завдання кластера: програми зупиняються на всіх ПК, готові результати залишаються."
+},
+{
+"ru": "Отсутствует параметр id",
+"kind": "plain",
+"en": "The id parameter is missing",
+"uk": "Відсутній параметр id"
+},
+{
+"ru": "Задание не разобрано",
+"kind": "plain",
+"en": "The job could not be read",
+"uk": "Завдання не розібрано"
+},
+{
+"ru": "Кластер · задание «{}» отменено приложением",
+"kind": "template",
+"en": "Cluster · job “{}” cancelled by an application",
+"uk": "Кластер · завдання «{}» скасував застосунок"
+},
+{
+"ru": "Состояние кластера",
+"kind": "plain",
+"en": "Cluster state",
+"uk": "Стан кластера"
+},
+{
+"ru": "Состояние задания кластера",
+"kind": "plain",
+"en": "Cluster job state",
+"uk": "Стан завдання кластера"
+},
+{
+"ru": "Задание кластера {} · запуск подтвердит владелец",
+"kind": "template",
+"en": "Cluster job {} · the owner will confirm the start",
+"uk": "Завдання кластера {} · запуск підтвердить власник"
+},
+{
+"ru": "Отмена задания кластера",
+"kind": "plain",
+"en": "Cancel a cluster job",
+"uk": "Скасування завдання кластера"
+},
+{
+"ru": "Нет ПК с полным доступом: {}",
+"kind": "template",
+"en": "No PC with full access: {}",
+"uk": "Немає ПК з повним доступом: {}"
+},
+{
+"ru": "Управляющие символы в шаблоне запрещены",
+"kind": "plain",
+"en": "Control characters are not allowed in a template",
+"uk": "Керівні символи в шаблоні заборонені"
+},
+{
+"ru": "… (всего {} байт)",
+"kind": "template",
+"en": "… ({} bytes in total)",
+"uk": "… (усього {} байт)"
+},
+{
+"ru": "{} {} · без сопряжения",
+"kind": "template",
+"en": "{} {} · not paired",
+"uk": "{} {} · без сполучення"
+},
+{
+"ru": "AgentShell({}, {}, символов: {})",
+"kind": "template",
+"en": "AgentShell({}, {}, characters: {})",
+"uk": "AgentShell({}, {}, символів: {})"
+},
+{
+"ru": "Доверенная пара с {} снова действует после остановки",
+"kind": "template",
+"en": "Trusted pair with {} is active again after the stop",
+"uk": "Довірена пара з {} знову діє після зупинки"
+},
+{
+"ru": "Первое включение единого компьютера. Разрешить этому ПК задать пароль пары? С этим паролем без отдельных запросов будут доступны обмен текстом, передача новых файлов в Inbox, создание папок, списки окон и мониторов. Команды, запуск программ и правка файлов по-прежнему потребуют подтверждения.",
+"kind": "plain",
+"en": "First enabling of the unified computer. Allow this PC to set the pairing password? With this password, text exchange, sending new files to Inbox, creating folders and the lists of windows and monitors will be available without separate requests. Commands, launching programs and editing files will still require confirmation.",
+"uk": "Перше ввімкнення єдиного комп'ютера. Дозволити цьому ПК задати пароль сполучення? З цим паролем без окремих запитів будуть доступні обмін текстом, передавання нових файлів в Inbox, створення папок, списки вікон і моніторів. Команди, запуск програм і редагування файлів, як і раніше, потребуватимуть підтвердження."
+},
+{
+"ru": "Без запросов доступны приём новых файлов в Inbox, создание папок, списки окон и мониторов и обмен текстом. Команды, запуск программ и правка файлов по-прежнему требуют подтверждения.",
+"kind": "plain",
+"en": "Without requests, you can receive new files into Inbox, create folders, list windows and monitors, and exchange text. Commands, launching programs and editing files still require confirmation.",
+"uk": "Без запитів доступні прийом нових файлів в Inbox, створення папок, списки вікон і моніторів та обмін текстом. Команди, запуск програм і редагування файлів, як і раніше, потребують підтвердження."
+},
+{
+"ru": "Агент · выполнить команду ({}){} · символов: {}, строк: {}",
+"kind": "template",
+"en": "Agent · run command ({}){} · characters: {}, lines: {}",
+"uk": "Агент · виконати команду ({}){} · символів: {}, рядків: {}"
+},
+{
+"ru": "Владелец не увидит запрос целиком: символов {}, предел {}. Разделите его или передайте команду файлом",
+"kind": "template",
+"en": "The owner would not see the whole request: {} characters, the limit is {}. Split it or send the command as a file",
+"uk": "Власник не побачить запит повністю: символів {}, межа {}. Розділіть його або передайте команду файлом"
+},
+{
+"ru": "На этом ПК не хватает места для временной копии файла ({}). Освободите место или задайте в настройках принимающего ПК «Кэш общих файлов» вдвое больше файла: тогда временная копия не нужна",
+"kind": "template",
+"en": "Not enough space on this PC for a temporary copy of the file ({}). Free up space, or in the settings of the receiving PC set “Shared file cache” to twice the file size: then no temporary copy is needed",
+"uk": "На цьому ПК не вистачає місця для тимчасової копії файлу ({}). Звільніть місце або задайте в налаштуваннях ПК, що приймає, «Кеш спільних файлів» удвічі більшим за файл: тоді тимчасова копія не потрібна"
+},
+{
+"ru": "Вы остановили действия этого ПК, и теперь он снова спрашивает подтверждение.",
+"kind": "plain",
+"en": "You stopped this PC's actions, so it asks for confirmation again.",
+"uk": "Ви зупинили дії цього ПК, і тепер він знову запитує підтвердження."
+},
+{
+"ru": "Снова доверять",
+"kind": "plain",
+"en": "Trust again",
+"uk": "Знову довіряти"
+},
+{
+"ru": "«{}» · приём или ожидание части",
+"kind": "template",
+"en": "\"{}\" · receiving or waiting for a part",
+"uk": "«{}» · приймання або очікування частини"
+},
+{
+"ru": "Кластер для другого ПК · «{}»",
+"kind": "template",
+"en": "Cluster for another PC · \"{}\"",
+"uk": "Кластер для іншого ПК · «{}»"
+},
+{
+"ru": "{} · кластер «{}» · остановлено владельцем",
+"kind": "template",
+"en": "{} · cluster \"{}\" · stopped by the owner",
+"uk": "{} · кластер «{}» · зупинено власником"
+},
+{
+"ru": "Владелец того ПК остановил задания с этого ПК. Новое он примет через минуту",
+"kind": "plain",
+"en": "The owner of that PC stopped the jobs from this PC. It will accept a new one in a minute",
+"uk": "Власник того ПК зупинив завдання з цього ПК. Нове він прийме за хвилину"
+},
+{
+"ru": "Уже готово, пропущено: {}",
+"kind": "template",
+"en": "Already done, skipped: {}",
+"uk": "Уже готово, пропущено: {}"
+},
+{
+"ru": "{} · прежняя версия OnePC: папки попадут туда без дат, атрибутов и пустых подпапок",
+"kind": "template",
+"en": "{} · previous OnePC version: folders will arrive there without dates, attributes and empty subfolders",
+"uk": "{} · попередня версія OnePC: папки потраплять туди без дат, атрибутів і порожніх підпапок"
+},
+{
+"ru": "Кластер · «{}»",
+"kind": "template",
+"en": "Cluster · \"{}\"",
+"uk": "Кластер · «{}»"
+},
+{
+"ru": "Программа: {}",
+"kind": "template",
+"en": "Program: {}",
+"uk": "Програма: {}"
+},
+{
+"ru": "Рабочая папка: {}",
+"kind": "template",
+"en": "Working folder: {}",
+"uk": "Робоча папка: {}"
+},
+{
+"ru": "Входы ({}): {}",
+"kind": "template",
+"en": "Inputs ({}): {}",
+"uk": "Входи ({}): {}"
+},
+{
+"ru": "и ещё {}",
+"kind": "template",
+"en": "and {} more",
+"uk": "і ще {}"
+},
+{
+"ru": "Задания того ПК остановлены. Минуту новые от него не принимаются",
+"kind": "plain",
+"en": "The jobs of that PC are stopped. New ones from it are refused for a minute",
+"uk": "Завдання того ПК зупинено. Хвилину нові від нього не приймаються"
+},
+{
+"ru": "Эта программа не разрешена на этом ПК заранее. Кнопка «Запустить» разрешит её только для этого задания:",
+"kind": "plain",
+"en": "This program is not allowed on this PC in advance. The \"Start\" button will allow it for this job only:",
+"uk": "Цю програму не дозволено на цьому ПК заздалегідь. Кнопка «Запустити» дозволить її лише для цього завдання:"
+},
+{
+"ru": "Программа описана в файле задания:",
+"kind": "plain",
+"en": "The program is described in the job file:",
+"uk": "Програму описано у файлі завдання:"
+},
+{
+"ru": "Проверьте программу и пути, затем разрешите её",
+"kind": "plain",
+"en": "Check the program and the paths, then allow it",
+"uk": "Перевірте програму та шляхи, потім дозвольте її"
+},
+{
+"ru": "Отправитель задания не отвечает",
+"kind": "plain",
+"en": "The PC that sent the job does not respond",
+"uk": "Відправник завдання не відповідає"
+},
+{
+"ru": "Стоп (Ctrl+Alt+F8)",
+"kind": "plain",
+"en": "Stop (Ctrl+Alt+F8)",
+"uk": "Стоп (Ctrl+Alt+F8)"
+},
+{
+"ru": "● {} · горячая клавиша Ctrl+Alt+F8",
+"kind": "template",
+"en": "● {} · hotkey Ctrl+Alt+F8",
+"uk": "● {} · гаряча клавіша Ctrl+Alt+F8"
+},
+{
+"ru": "Агент · выполнить команду ({}) · символов: {}, строк: {}",
+"kind": "template",
+"en": "Agent · run command ({}) · characters: {}, lines: {}",
+"uk": "Агент · виконати команду ({}) · символів: {}, рядків: {}"
+},
+{
+"ru": "Полный доступ: агент выполняет команды без вопросов на этом ПК. На других ПК без «доверенной пары» (включается на том ПК) их владелец подтверждает каждую команду.",
+"kind": "plain",
+"en": "Full access: the agent runs commands on this PC without asking. On other PCs without a “trusted pair” (enabled on that PC), their owner confirms every command.",
+"uk": "Повний доступ: агент виконує команди на цьому ПК без запитань. На інших ПК без «довіреної пари» (вмикається на тому ПК) їхній власник підтверджує кожну команду."
+},
+{
+"ru": "Служба OnePC Plus Node установлена: при входе в Windows она открывает OnePC Plus с правами администратора без окна UAC, если это включено при установке.",
+"kind": "plain",
+"en": "OnePC Plus Node service is installed: when you sign in to Windows, it opens OnePC Plus as administrator without a UAC prompt, if this was enabled during installation.",
+"uk": "Службу OnePC Plus Node встановлено: під час входу у Windows вона відкриває OnePC Plus з правами адміністратора без вікна UAC, якщо це ввімкнено під час встановлення."
+},
+{
+"ru": "Служба не установлена: OnePC Plus не открывается сам при входе в Windows.",
+"kind": "plain",
+"en": "Service is not installed: OnePC Plus does not open by itself when you sign in to Windows.",
+"uk": "Службу не встановлено: OnePC Plus не відкривається сам під час входу у Windows."
+},
+{
+"ru": "Каждый запуск программы на другом ПК подтверждает его владелец, со службой и без неё. Программа получает права администратора, как OnePC Plus на том ПК.",
+"kind": "plain",
+"en": "The owner of the other PC confirms every program start there, with or without the service. The program runs as administrator, like OnePC Plus on that PC.",
+"uk": "Кожен запуск програми на іншому ПК підтверджує його власник, зі службою і без неї. Програма отримує права адміністратора, як OnePC Plus на тому ПК."
+},
+{
+"ru": "Владелец ПК {} остановил действия этого ПК и не ответил за {} с. Повторите и нажмите в OnePC Plus на том ПК «Разрешить один раз» или «Снова доверять» на вкладке «Устройства»",
+"kind": "template",
+"en": "The owner of PC {} stopped this PC's actions and did not answer in {} s. Try again and press “Allow once” in OnePC Plus on that PC, or “Trust again” on its “Devices” tab",
+"uk": "Власник ПК {} зупинив дії цього ПК і не відповів за {} с. Повторіть і натисніть в OnePC Plus на тому ПК «Дозволити один раз» або «Знову довіряти» на вкладці «Пристрої»"
+},
+{
+"ru": "готово, но есть ошибки",
+"kind": "plain",
+"en": "finished, but with errors",
+"uk": "готово, але є помилки"
+},
+{
+"ru": "готово, но тестов не нашлось",
+"kind": "plain",
+"en": "finished, but no tests were found",
+"uk": "готово, але тестів не знайшлося"
+},
+{
+"ru": "Групп без тестов: {}",
+"kind": "template",
+"en": "Groups without tests: {}",
+"uk": "Груп без тестів: {}"
+},
+{
+"ru": "Состояние задания кластера: части по ПК, остаток времени, сравнение с одним лучшим ПК, сообщения и результаты. with_errors — у скольких частей программа сообщила об ошибке (например, упали тесты): такое задание не успешно, даже если state = done.",
+"kind": "plain",
+"en": "Cluster job state: parts by PC, remaining time, comparison with the single best PC, messages and results. with_errors is the number of parts whose program reported an error (for example, failed tests): such a job is not successful even if state = done.",
+"uk": "Стан завдання кластера: частини за ПК, залишок часу, порівняння з одним найкращим ПК, повідомлення та результати. with_errors — у скількох частин програма повідомила про помилку (наприклад, впали тести): таке завдання не успішне, навіть якщо state = done."
+},
+{
+"ru": "OnePC Plus: открывает программу при входе в Windows. Удаление: onepc-plus.exe --uninstall-service",
+"kind": "plain",
+"en": "OnePC Plus: opens the app when you sign in to Windows. To remove: onepc-plus.exe --uninstall-service",
+"uk": "OnePC Plus: відкриває програму під час входу у Windows. Видалення: onepc-plus.exe --uninstall-service"
+},
+{
+"ru": "Запуск программы вручную на другом ПК подтверждает его владелец, со службой и без неё. Без вопроса работают только команды агента в «доверенной паре» и программы, включённые на том ПК на вкладке «Кластер». Программа получает права администратора, как OnePC Plus на том ПК.",
+"kind": "plain",
+"en": "When you start a program on another PC by hand, that PC's owner confirms it, with or without the service. Only agent commands in a “trusted pair” and programs enabled on that PC's Cluster tab run without a question. The program gets administrator rights, like OnePC Plus on that PC.",
+"uk": "Запуск програми вручну на іншому ПК підтверджує його власник, зі службою і без неї. Без запитання працюють лише команди агента в «довіреній парі» та програми, увімкнені на тому ПК на вкладці «Кластер». Програма отримує права адміністратора, як OnePC Plus на тому ПК."
+},
+{
+"ru": "Состояние задания кластера: части по ПК, остаток времени, сравнение с одним лучшим ПК, сообщения и результаты. with_errors — у скольких частей программа сообщила об ошибке (например, упали тесты), unchecked — сколько готовых раньше результатов не проверено после resume: такое задание не успешно, даже если state = done.",
+"kind": "plain",
+"en": "Cluster job state: parts by PC, remaining time, comparison with the single best PC, messages and results. with_errors is the number of parts whose program reported an error (for example, failed tests), unchecked is the number of earlier results not verified after resume: such a job is not successful even if state = done.",
+"uk": "Стан завдання кластера: частини за ПК, залишок часу, порівняння з одним найкращим ПК, повідомлення та результати. with_errors — у скількох частин програма повідомила про помилку (наприклад, впали тести), unchecked — скільки готових раніше результатів не перевірено після resume: таке завдання не успішне, навіть якщо state = done."
+},
+{
+"ru": "готово, но прежние результаты не проверены",
+"kind": "plain",
+"en": "done, but earlier results were not checked",
+"uk": "готово, але попередні результати не перевірено"
+},
+{
+"ru": "Остановить агента, его команды и начатые в этом диалоге задания кластера на всех устройствах (Ctrl+Alt+F8)",
+"kind": "plain",
+"en": "Stop the agent, its commands and the cluster jobs started in this dialog on all devices (Ctrl+Alt+F8)",
+"uk": "Зупинити агента, його команди та розпочаті в цьому діалозі завдання кластера на всіх пристроях (Ctrl+Alt+F8)"
+},
+{
+"ru": "Не удалось убрать прежний EXE",
+"kind": "plain",
+"en": "Could not move the previous EXE aside",
+"uk": "Не вдалося прибрати попередній EXE"
+},
+{
+"ru": "Не удалось восстановить {}",
+"kind": "template",
+"en": "Could not restore {}",
+"uk": "Не вдалося відновити {}"
 }
 ]

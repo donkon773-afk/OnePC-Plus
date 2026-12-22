@@ -9,3 +9,5 @@
 /target-antigravity/
 /.release-key/
 /target-astra/
+*.exe.sig
+manifest.v2.json

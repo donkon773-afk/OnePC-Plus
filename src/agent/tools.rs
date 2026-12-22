@@ -341,6 +341,66 @@ pub fn tool_specs() -> Vec<ToolSpec> {
                 "required": ["backup"]
             }),
         },
+        ToolSpec {
+            name: "cluster_status",
+            description: crate::i18n::tr(
+                "Кластер OnePC: ПК, каналы между ними, шаблоны программ и задания. Вызови перед cluster_submit.",
+            ),
+            parameters: json!({ "type": "object", "properties": {} }),
+        },
+        ToolSpec {
+            name: "cluster_submit",
+            description: crate::i18n::tr(
+                "Раздать работу внешней программы нескольким ПК: каждый файл, кадр или группа тестов целиком считается на одном ПК. Запуск подтверждает владелец. Одну программу на несколько ПК разделить нельзя.",
+            ),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "description": "Название задания." },
+                    "template": { "type": "string", "description": "Имя шаблона из cluster_status." },
+                    "tool": { "type": "object", "description": "Собственный шаблон вместо template: id, program, args ({in} {out} {i} {n}), ext, input (file, folder или none), capture, params. Работает там, где он разрешён." },
+                    "inputs": { "type": "array", "items": { "type": "string" }, "description": "Полные пути файлов или папок этого ПК; в конце пути можно * и ?." },
+                    "count": { "type": "integer", "description": "Число частей по номерам (кадры, группы тестов); 0 — по одной части на вход." },
+                    "first": { "type": "integer", "description": "Первый номер (по умолчанию 1)." },
+                    "out_dir": { "type": "string", "description": "Папка результатов на этом ПК." },
+                    "params": { "type": "object", "description": "Настройки шаблона." },
+                    "needs": { "type": "object", "description": "Требования к ПК: cores, ram_gib, vram_gib." },
+                    "timeout_sec": { "type": "integer", "description": "Предел времени одной части." },
+                    "retries": { "type": "integer", "description": "Повторов части при ошибке (по умолчанию 2)." },
+                    "devices": { "type": "array", "items": { "type": "string" }, "description": "Имена или коды ПК; \"local\" — этот; пусто — все." },
+                    "budget_mib": { "type": "integer", "description": "Предел передачи по сети; 0 — без предела." },
+                    "duplicate": { "type": "boolean", "description": "Повторять затянувшуюся часть на свободном ПК (по умолчанию true)." },
+                    "resume": { "type": "boolean", "description": "Пропустить части, результат которых уже есть." },
+                    "ask": { "type": "boolean", "description": "Спросить владельцев ПК, где шаблон не разрешён заранее." }
+                },
+                "required": ["out_dir"]
+            }),
+        },
+        ToolSpec {
+            name: "cluster_job",
+            description: crate::i18n::tr(
+                "Состояние задания кластера: части по ПК, остаток времени, сравнение с одним лучшим ПК, сообщения и результаты. with_errors — у скольких частей программа сообщила об ошибке (например, упали тесты), unchecked — сколько готовых раньше результатов не проверено после resume: такое задание не успешно, даже если state = done.",
+            ),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "description": "Номер задания." },
+                    "wait_sec": { "type": "integer", "description": "Подождать завершения не дольше стольких секунд (до 120)." }
+                },
+                "required": ["id"]
+            }),
+        },
+        ToolSpec {
+            name: "cluster_cancel",
+            description: crate::i18n::tr(
+                "Отменить задание кластера: программы останавливаются на всех ПК, готовые результаты остаются.",
+            ),
+            parameters: json!({
+                "type": "object",
+                "properties": { "id": { "type": "integer", "description": "Номер задания." } },
+                "required": ["id"]
+            }),
+        },
     ]
 }
 
@@ -352,7 +412,7 @@ pub fn resolve_device(node: &Node, raw: Option<&str>) -> Result<(String, Option<
         || q.eq_ignore_ascii_case("self")
         || q.eq_ignore_ascii_case(&node.name)
         || q == code(&node.id.key())
-        || q == node.id.addr.to_string()
+        || q == node.id.current().to_string()
     {
         return Ok((format!("{} (local)", node.name), None));
     }
@@ -390,7 +450,7 @@ pub fn describe_environment(node: &Node) -> String {
         "- Устройство \"local\" (имя: {}, код: {}, адрес: {}): ОС={}, {}\n",
         node.name,
         code(&node.id.key()),
-        node.id.addr,
+        node.id.current(),
         os,
         format_stats_short(&local_stats)
     )));
@@ -1000,6 +1060,55 @@ fn mark_remote_active(ctx: &ToolContext<'_>, peer: Peer, label: &str) {
     );
 }
 
+/// Задания кластера ведёт этот ПК, поэтому параметра `device` у инструментов нет.
+fn exec_cluster(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result<ToolExecution> {
+    let job = || {
+        let id = args
+            .get("id")
+            .and_then(Value::as_u64)
+            .context(crate::i18n::tr("Отсутствует параметр id"))?;
+        ctx.node
+            .cluster
+            .job(id)
+            .context(crate::i18n::tr("Задание не найдено"))
+    };
+    let out = match tool {
+        "cluster_status" => crate::cluster::status(ctx.node),
+        "cluster_submit" => {
+            let spec = serde_json::from_value(args.clone())
+                .context(crate::i18n::tr("Задание не разобрано"))?;
+            let who = crate::i18n::tr("Агент");
+            let job = crate::cluster::submit_run(ctx.node, who, &spec, ctx.cancel)?;
+            crate::cluster::job_json(&job)
+        }
+        "cluster_job" => {
+            let job = job()?;
+            let wait = args.get("wait_sec").and_then(Value::as_u64).unwrap_or(0);
+            let end = Instant::now() + Duration::from_secs(wait.min(120));
+            while job.running() && Instant::now() < end && !ctx.cancel.is_stopped() {
+                thread::sleep(Duration::from_millis(100));
+            }
+            crate::cluster::job_json(&job)
+        }
+        "cluster_cancel" => {
+            let job = job()?;
+            job.cancel();
+            ctx.node.audit(&crate::i18n::trs(format!(
+                "Кластер · задание «{}» отменено приложением",
+                job.name
+            )))?;
+            json!({ "id": job.id, "cancelled": true })
+        }
+        other => bail!("Неизвестный инструмент {other}"),
+    };
+    Ok(ToolExecution {
+        ok: true,
+        output: serde_json::to_string_pretty(&out)?,
+        file_changed: None,
+        stopped: false,
+    })
+}
+
 fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result<ToolExecution> {
     if ctx.cancel.is_stopped() {
         return Ok(ToolExecution {
@@ -1015,6 +1124,9 @@ fn execute_tool_inner(ctx: &ToolContext<'_>, tool: &str, args: &Value) -> Result
     }
     if tool == "web_fetch" {
         return exec_web_fetch(ctx, args);
+    }
+    if tool.starts_with("cluster_") {
+        return exec_cluster(ctx, tool, args);
     }
 
     let device_arg = args.get("device").and_then(|v| v.as_str());

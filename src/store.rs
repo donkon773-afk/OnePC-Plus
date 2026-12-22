@@ -41,6 +41,9 @@ pub struct Settings {
     /// Приложениям нейросетей разрешено вызывать инструменты агента через MCP (`onepc-plus.exe mcp`).
     #[serde(default)]
     pub agent_mcp_enabled: bool,
+    /// Шаблоны программ, которые заданиям кластера разрешено запускать на этом ПК.
+    #[serde(default)]
+    pub cluster_tools: Vec<crate::cluster_tools::Allowed>,
 }
 
 fn checked(ok: i32) -> Result<()> {
@@ -169,6 +172,7 @@ impl Settings {
             link_install_dir: None,
             agent_trusted_peers: vec![],
             agent_mcp_enabled: false,
+            cluster_tools: vec![],
         };
         data.save(dir)?;
         Ok(data)

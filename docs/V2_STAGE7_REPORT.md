@@ -129,7 +129,7 @@ cargo test --offline --locked --release --target-dir <scratch> -- --test-threads
 
 ## 5. Что не проверено и что нужно от владельца
 
-- Не проверена живая связка с реальным `bflink.exe` / портом `50060` (по ограничениям ТЗ: код `BlackFoxLink-rs` только читался, порты `50052`/`50060` и ноутбук `192.168.0.84` не затрагивались). Реальная интеграция со стороны Link выполняется отдельным ТЗ по `LINK_SIDE_PLAN.md`.
+- Не проверена живая связка с реальным `bflink.exe` / портом `50060` (по ограничениям ТЗ: код `BlackFoxLink-rs` только читался, порты `50052`/`50060` и ноутбук `192.168.0.x` не затрагивались). Реальная интеграция со стороны Link выполняется отдельным ТЗ по `LINK_SIDE_PLAN.md`.
 - Не проверен выпуск подписанной сборки под реальным ключом `.release-key\owner.dpapi` владельца (текущий EXE собран без `release.pub`).
 - После слияния ветки Mistral (`v2/node-profile-mistral`) нужно заменить заполнители в `src/integration.rs` (`hardware_json` / `speed_profile_placeholder`, помечены `TODO(merge)`) на данные профиля узла и добавить `"gpu.full_vram.v1"` и `"node.speed_profile.v1"` в `capabilities`.
 - На диске `G:` рекомендуется освободить хотя бы 1–2 ГБ перед следующими сборками прямо в `G:\Desktop\OnePC-Plus-antigravity\target-antigravity`.

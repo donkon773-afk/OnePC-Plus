@@ -6,7 +6,10 @@ use anyhow::{Context, Result, ensure};
 use std::{
     io::{Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -128,16 +131,23 @@ impl Node {
         }
         Ok(())
     }
-    pub fn listen(self: &Arc<Self>, udp: UdpSocket, ip: Ipv4Addr, prefix: u8) {
+    pub fn listen(
+        self: &Arc<Self>,
+        udp: UdpSocket,
+        ip: Ipv4Addr,
+        prefix: u8,
+        alive: &Arc<AtomicBool>,
+    ) {
         let port = self.id.addr.port();
         if !ip.is_loopback() {
             if let Err(e) = udp.join_multicast_v4(&GROUP, &ip) {
                 let _ = self.audit(&crate::i18n::trs(format!("Поиск {ip}: {e}")));
             }
             let weak = Arc::downgrade(self);
+            let alive = alive.clone();
             thread::spawn(move || {
                 while let Some(n) = weak.upgrade() {
-                    if n.stopped() {
+                    if n.stopped() || !alive.load(Ordering::Acquire) {
                         break;
                     }
                     if let Err(e) = n.search(ip, prefix, port) {
@@ -149,12 +159,13 @@ impl Node {
             });
         }
         let weak = Arc::downgrade(self);
+        let alive = alive.clone();
         thread::spawn(move || {
             let mut buf = [0; 512];
             loop {
                 let packet = udp.recv_from(&mut buf);
                 let Some(n) = weak.upgrade() else { break };
-                if n.stopped() {
+                if n.stopped() || !alive.load(Ordering::Acquire) {
                     break;
                 }
                 if let Ok((len, SocketAddr::V4(from))) = packet

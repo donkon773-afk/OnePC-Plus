@@ -1,8 +1,9 @@
 use super::*;
+use crate::lan::{Piece, Queue, Sample, Take, Worker, priors};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::BTreeMap,
     fs::{self, File},
     os::windows::process::CommandExt,
     path::PathBuf,
@@ -19,6 +20,9 @@ pub enum Mode {
         args: Vec<String>,
         ext: String,
     },
+    /// То же, что Video, но кодирует видеокарта. Только в конец enum: старый узел отвечает
+    /// на незнакомый режим ошибкой версии и честно пропускается.
+    VideoNvenc(bool),
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Plan {
@@ -28,7 +32,13 @@ pub struct Plan {
 }
 impl Plan {
     fn copy(&self) -> bool {
-        matches!(self.mode, Mode::Video(true))
+        matches!(self.mode, Mode::Video(true) | Mode::VideoNvenc(true))
+    }
+    fn video(&self) -> bool {
+        matches!(self.mode, Mode::Video(_) | Mode::VideoNvenc(_))
+    }
+    fn nvenc(&self) -> bool {
+        matches!(self.mode, Mode::VideoNvenc(_))
     }
     fn part(&self, i: u32) -> String {
         format!("{i}.{}", if self.copy() { "mkv" } else { "nut" })
@@ -39,7 +49,7 @@ impl Plan {
             "От 1 до 10000 частей"
         );
         match &self.mode {
-            Mode::Video(_) => tools(),
+            Mode::Video(_) | Mode::VideoNvenc(_) => tools(),
             Mode::Render { exe, args, ext } => {
                 ensure!(
                     checked(exe)?.is_file() && exe.to_ascii_lowercase().ends_with(".exe"),
@@ -60,7 +70,7 @@ impl Plan {
     }
     fn result(&self, i: u32) -> String {
         match &self.mode {
-            Mode::Video(_) => format!("{i}.mp4"),
+            Mode::Video(_) | Mode::VideoNvenc(_) => format!("{i}.mp4"),
             Mode::Render { ext, .. } => format!("frame-{i:06}.{ext}"),
         }
     }
@@ -82,13 +92,18 @@ fn ff() -> Result<Command> {
     Ok(c)
 }
 fn run(c: &mut Command, check: &dyn Fn() -> Result<()>) -> Result<()> {
+    run_logged(c.stderr(Stdio::null()), check)
+}
+fn run_logged(c: &mut Command, check: &dyn Fn() -> Result<()>) -> Result<()> {
     check()?;
     let mut child = c
         .creation_flags(0x08000000)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
         .spawn()?;
+    // Программа рендера может запустить свои процессы: при отзыве закрываются и они.
+    let _tree =
+        crate::agent::tools::ProcessJob::create_kill_on_close().inspect(|job| job.assign(&child));
     let now = Instant::now();
     loop {
         if let Some(s) = child.try_wait()? {
@@ -103,26 +118,112 @@ fn run(c: &mut Command, check: &dyn Fn() -> Result<()>) -> Result<()> {
         thread::sleep(Duration::from_millis(15));
     }
 }
-fn process(plan: &Plan, i: u32, dir: &Path, check: &dyn Fn() -> Result<()>) -> Result<PathBuf> {
+/// Параметры кодера. Одни и те же для частей и для сравнения с одним ПК: иначе сравнение
+/// показало бы разницу кодеров, а не пользу от нескольких ПК.
+fn encoder(nvenc: bool) -> &'static [&'static str] {
+    if nvenc {
+        &[
+            "-c:v",
+            "h264_nvenc",
+            "-preset",
+            "p4",
+            "-rc",
+            "vbr",
+            "-cq",
+            "23",
+            "-b:v",
+            "0",
+            "-bf",
+            "0",
+            "-pix_fmt",
+            "yuv420p",
+        ]
+    } else {
+        &[
+            "-c:v",
+            "libx264",
+            "-preset",
+            "medium",
+            "-crf",
+            "20",
+            "-threads:v",
+            "0",
+            "-bf",
+            "0",
+            "-pix_fmt",
+            "yuv420p",
+        ]
+    }
+}
+/// Почему на этом ПК не работает NVENC. Заполняется после первой неудачи, чтобы не
+/// пробовать видеокарту на каждой части.
+type Broken = Mutex<Option<String>>;
+
+/// Кодирует фрагмент. Если видеокарта не справилась, часть делает программный кодер, а
+/// причина возвращается: подмена кодера не должна остаться незамеченной.
+fn encode(
+    plan: &Plan,
+    i: u32,
+    dir: &Path,
+    broken: &Broken,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<Option<String>> {
     let out = dir.join(plan.result(i));
+    let command = |nvenc| -> Result<Command> {
+        let mut c = ff()?;
+        c.args([
+            "-protocol_whitelist",
+            "file",
+            "-f",
+            if plan.copy() { "matroska" } else { "nut" },
+            "-i",
+        ])
+        .arg(dir.join(plan.part(i)))
+        .arg("-an")
+        .args(encoder(nvenc))
+        .arg(&out);
+        Ok(c)
+    };
+    if !plan.nvenc() {
+        run(&mut command(false)?, check)?;
+        return Ok(None);
+    }
+    let known = broken.lock().unwrap().clone();
+    let reason = match known {
+        Some(reason) => reason,
+        None => {
+            let log = dir.join("nvenc.log");
+            let r = run_logged(command(true)?.stderr(File::create(&log)?), check);
+            let Err(e) = r else { return Ok(None) };
+            // Отзыв доступа и отмена — не повод кодировать заново.
+            check()?;
+            let _ = fs::remove_file(&out);
+            let text = fs::read(&log).unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            // Первая строка называет причину, последующие — её следствия.
+            let reason = text
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .map_or_else(|| format!("{e:#}"), |l| l.chars().take(300).collect());
+            *broken.lock().unwrap() = Some(reason.clone());
+            reason
+        }
+    };
+    run(&mut command(false)?, check)?;
+    Ok(Some(reason))
+}
+fn process(
+    plan: &Plan,
+    i: u32,
+    dir: &Path,
+    broken: &Broken,
+    check: &dyn Fn() -> Result<()>,
+) -> Result<(PathBuf, Option<String>)> {
+    let out = dir.join(plan.result(i));
+    let mut fallback = None;
     match &plan.mode {
-        Mode::Video(_) => run(
-            ff()?
-                .args([
-                    "-protocol_whitelist",
-                    "file",
-                    "-f",
-                    if plan.copy() { "matroska" } else { "nut" },
-                    "-i",
-                ])
-                .arg(dir.join(plan.part(i)))
-                .args([
-                    "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt",
-                    "yuv420p", "-threads", "4", "-bf", "0",
-                ])
-                .arg(&out),
-            check,
-        )?,
+        Mode::Video(_) | Mode::VideoNvenc(_) => fallback = encode(plan, i, dir, broken, check)?,
         Mode::Render { exe, args, .. } => run(
             Command::new(checked(exe)?).args(args.iter().map(|a| {
                 a.replace("{frame}", &i.to_string())
@@ -135,7 +236,7 @@ fn process(plan: &Plan, i: u32, dir: &Path, check: &dyn Fn() -> Result<()>) -> R
         (1..=LIMIT).contains(&fs::metadata(checked(out.to_str().context("Путь")?)?)?.len()),
         "Результат пуст или больше 1 ГиБ"
     );
-    Ok(out)
+    Ok((out, fallback))
 }
 pub fn serve(
     n: &Node,
@@ -145,6 +246,7 @@ pub fn serve(
 ) -> Result<Reply> {
     plan.validate()?;
     let mut used = std::collections::HashSet::new();
+    let broken = Broken::default();
     c.read_timeout(720)?;
     c.put(&Reply::Ready)?;
     while let Some((i, size)) = c.get::<Option<(u32, u64)>>(128)? {
@@ -153,7 +255,7 @@ pub fn serve(
             (plan.first..plan.first + plan.count).contains(&i) && used.insert(i) && size <= LIMIT
         );
         let tmp = tempfile::tempdir_in(&n.profile)?;
-        if matches!(plan.mode, Mode::Video(_)) {
+        if plan.video() {
             ensure!(size > 0);
             save(
                 c,
@@ -170,7 +272,7 @@ pub fn serve(
         }
         n.audit(&crate::i18n::trs(format!("{} · часть {i}", code(&c.peer))))?;
         let pulse = std::cell::RefCell::new((Instant::now(), &mut *c));
-        let result = process(&plan, i, tmp.path(), &|| {
+        let (result, fallback) = process(&plan, i, tmp.path(), &broken, &|| {
             check()?;
             let mut state = pulse.borrow_mut();
             if state.0.elapsed() >= Duration::from_secs(2) {
@@ -179,6 +281,10 @@ pub fn serve(
             }
             Ok(())
         })?;
+        // Ответ бывает только в режиме NVENC, который старые узлы не запрашивают.
+        if let Some(reason) = fallback {
+            c.put(&Reply::Output(reason))?;
+        }
         let mut f = File::open(result)?;
         let len = f.metadata()?.len();
         c.put(&Reply::Size(len))?;
@@ -194,7 +300,7 @@ fn expect(c: &mut Channel) -> Result<Reply> {
 }
 fn remote(c: &mut Channel, plan: &Plan, i: u32, dir: &Path, meter: &mut Meter) -> Result<()> {
     let sent = Instant::now();
-    if matches!(plan.mode, Mode::Video(_)) {
+    if plan.video() {
         let mut f = File::open(dir.join(plan.part(i)))?;
         let len = f.metadata()?.len();
         ensure!(len <= LIMIT, "Фрагмент больше 1 ГиБ");
@@ -206,9 +312,11 @@ fn remote(c: &mut Channel, plan: &Plan, i: u32, dir: &Path, meter: &mut Meter) -
     }
     meter.transfer += sent.elapsed().as_secs_f64();
     let processing = Instant::now();
+    meter.upload_secs = meter.transfer;
     let len = loop {
         match expect(c)? {
             Reply::Alive => continue,
+            Reply::Output(reason) if plan.nvenc() => meter.fallback = Some(reason),
             Reply::Size(len) => break len,
             _ => bail!("Нет результата"),
         }
@@ -235,21 +343,27 @@ struct Meter {
     download: u64,
     transfer: f64,
     work: f64,
+    #[serde(skip)]
+    upload_secs: f64,
+    #[serde(skip)]
+    fallback: Option<String>,
 }
 #[derive(Default, Debug, Serialize)]
 pub struct Progress {
     duplicate_render: bool,
     #[serde(skip)]
-    running: BTreeMap<u32, (Instant, bool)>,
+    queue: Option<Queue>,
     #[serde(skip)]
-    durations: Vec<f32>,
+    first: u32,
     meters: BTreeMap<String, Meter>,
     stages: BTreeMap<String, f64>,
     ffv1: bool,
+    nvenc: bool,
+    /// ПК, где часть кодировала не видеокарта: сколько частей и почему.
+    fallbacks: BTreeMap<String, (u32, String)>,
     compare: bool,
     #[cfg(test)]
     mismatch: bool,
-    pending: VecDeque<u32>,
     total: u32,
     done: u32,
     contributions: BTreeMap<String, (u32, f32)>,
@@ -258,60 +372,91 @@ pub struct Progress {
 }
 type Shared = Arc<Mutex<Progress>>;
 impl Progress {
-    fn split(&mut self, p: &Plan) {
-        self.running.clear();
-        self.durations.clear();
+    fn split(&mut self, p: &Plan, sizes: &[u64], workers: Vec<Worker>) {
         self.done = 0;
         self.total = p.count;
-        self.pending = (p.first..p.first + p.count).collect()
+        self.first = p.first;
+        // Все части одинаковы по работе, но не по объёму передачи.
+        let pieces = sizes
+            .iter()
+            .map(|&input| Piece {
+                work: 1.,
+                input,
+                output: None,
+            })
+            .collect();
+        self.queue =
+            Some(Queue::new(pieces, workers).duplicate(p.video() || self.duplicate_render));
     }
-    fn take_part(&mut self, video: bool) -> Option<u32> {
-        if let Some(i) = self.pending.pop_front() {
-            self.running.insert(i, (Instant::now(), false));
-            return Some(i);
-        }
-        if !(video || self.duplicate_render) {
-            return None;
-        }
-        let mut times = self.durations.clone();
-        times.sort_unstable_by(f32::total_cmp);
-        let median = if times.is_empty() {
-            0.
-        } else {
-            (times[times.len() / 2] + times[(times.len() - 1) / 2]) * 0.5
-        };
-        for (&i, (start, second)) in &mut self.running {
-            if !*second && start.elapsed().as_secs_f32() > (1.5 * median).max(5.) {
-                *second = true;
-                self.notes
-                    .push(crate::i18n::trs(format!("Повтор хвоста · часть {i}")));
-                return Some(i);
+    fn queue(&mut self) -> &mut Queue {
+        self.queue.as_mut().expect("split раньше раздачи")
+    }
+    /// Следующая часть для исполнителя: номер и попытка.
+    fn take_part(&mut self, w: usize, now: f64) -> Result<Option<(u32, u64)>, ()> {
+        match self.queue().take(w, now) {
+            Take::Stop => Err(()),
+            Take::Wait => Ok(None),
+            Take::Piece {
+                index,
+                attempt,
+                duplicate,
+            } => {
+                let i = self.first + index as u32;
+                if duplicate {
+                    self.notes
+                        .push(crate::i18n::trs(format!("Повтор хвоста · часть {i}")));
+                }
+                Ok(Some((i, attempt)))
             }
         }
-        None
     }
-    fn finish(&mut self, name: &str, i: u32, t: f32, r: Result<()>) -> bool {
-        if let Err(e) = r {
-            if self.running.get(&i).is_some_and(|v| v.1) {
-                self.running.insert(i, (Instant::now(), false));
-                self.notes.push(crate::i18n::trs(format!(
-                    "{name} отключён · часть {i} ещё в работе · {e:#}"
-                )));
+    fn current(&self, i: u32, attempt: u64) -> bool {
+        self.queue
+            .as_ref()
+            .is_some_and(|q| q.current((i - self.first) as usize, attempt))
+    }
+    fn finish(
+        &mut self,
+        w: usize,
+        (i, attempt): (u32, u64),
+        m: &Meter,
+        now: f64,
+        r: Result<f32>,
+    ) -> bool {
+        let index = (i - self.first) as usize;
+        let name = self.queue().worker(w).name.clone();
+        let t = match r {
+            Ok(t) => t,
+            Err(e) => {
+                let left = self.queue().lost(w, &format!("{e:#}"));
+                self.notes.push(crate::i18n::trs(
+                    if matches!(left, Some((_, crate::lan::Outcome::StillRunning))) {
+                        format!("{name} отключён · часть {i} ещё в работе · {e:#}")
+                    } else {
+                        format!("{name} отключён · часть {i} в очереди · {e:#}")
+                    },
+                ));
                 return false;
             }
-            self.running.remove(&i);
-            self.pending.push_front(i);
-            self.notes.push(crate::i18n::trs(format!(
-                "{name} отключён · часть {i} в очереди · {e:#}"
-            )));
-            return false;
+        };
+        let sample = Sample {
+            work_secs: m.work,
+            sent: m.upload,
+            send_secs: m.upload_secs,
+            received: m.download,
+            receive_secs: m.transfer - m.upload_secs,
+        };
+        if self.queue().complete(index, attempt, w, sample, now) {
+            self.done += 1;
+            let entry = self.contributions.entry(name.clone()).or_default();
+            entry.0 += 1;
+            entry.1 += t;
+            if let Some(reason) = &m.fallback {
+                let entry = self.fallbacks.entry(name).or_default();
+                entry.0 += 1;
+                entry.1.clone_from(reason);
+            }
         }
-        self.running.remove(&i);
-        self.durations.push(t);
-        self.done += 1;
-        let entry = self.contributions.entry(name.into()).or_default();
-        entry.0 += 1;
-        entry.1 += t;
         true
     }
 }
@@ -319,7 +464,6 @@ fn note(s: &Shared, msg: impl Into<String>) {
     s.lock().unwrap().notes.push(msg.into())
 }
 fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) -> Result<()> {
-    s.lock().unwrap().split(p);
     // Выбор исполнителя по профилю узла: не от батареи (без сети) и без
     // полноэкранной игры.
     let mut selected = vec![];
@@ -355,22 +499,63 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
         "Все исполнители недоступны (батарея без сети или полноэкранная игра)"
     );
     let peers = &selected[..];
+    let sizes = (p.first..p.first + p.count)
+        .map(|i| {
+            if p.video() {
+                Ok(fs::metadata(dir.join(p.part(i)))?.len())
+            } else {
+                Ok(0)
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    // Скорость процессора ничего не говорит о видеокарте: для NVENC её покажут первые части.
+    let relative = if p.nvenc() {
+        vec![None; peers.len()]
+    } else {
+        priors(
+            &peers
+                .iter()
+                .map(|x| match x {
+                    None => Some(n.stats.lock().unwrap().clone()),
+                    Some(x) => n.peer_stats.lock().unwrap().get(&x.key).cloned(),
+                })
+                .collect::<Vec<_>>(),
+        )
+    };
+    let workers = peers
+        .iter()
+        .zip(relative)
+        .enumerate()
+        .map(|(pc, (peer, prior))| Worker {
+            name: peer.map_or(crate::i18n::tr("Этот ПК").into(), |x| {
+                x.addr.to_string()
+            }),
+            pc,
+            local: peer.is_none(),
+            link: peer.and_then(|x| n.cluster.link(&x.key)),
+            prior,
+            rate: None,
+        })
+        .collect();
+    s.lock().unwrap().split(p, &sizes, workers);
+    let broken: Arc<Broken> = Arc::default();
     // One outstanding chunk per worker. Idle workers remain available for failed leases.
     let ready = std::sync::Barrier::new(peers.len());
     note(
         s,
         crate::i18n::tr("Подключение и подтверждение на выбранных узлах…"),
     );
+    let clock = Instant::now();
     thread::scope(|scope| {
-        for &peer in peers {
-            let ready = &ready;
+        for (w, &peer) in peers.iter().enumerate() {
+            let (ready, broken) = (&ready, &broken);
             scope.spawn(move || {
                 let name = peer.map_or(crate::i18n::tr("Этот ПК").into(), |x| {
                     x.addr.to_string()
                 });
                 let connect = || -> Result<Option<Channel>> {
                     let Some(x) = peer else { return Ok(None) };
-                    if matches!(p.mode, Mode::Video(_)) {
+                    if p.video() {
                         ensure!(matches!(n.call(x, Request::VideoTools, "")?, Reply::Ready))
                     }
                     let mut c = n.id.connect(x.addr, x.key)?;
@@ -383,6 +568,7 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
                     Ok(v) => v,
                     Err(e) => {
                         note(s, crate::i18n::trs(format!("{name} пропущен · {e:#}")));
+                        s.lock().unwrap().queue().lost(w, &format!("{e:#}"));
                         ready.wait();
                         return;
                     }
@@ -391,22 +577,24 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
                 ready.wait();
                 let mut retried = false;
                 loop {
-                    let next = {
-                        let mut state = s.lock().unwrap();
-                        if state.done == state.total {
-                            break;
+                    let next = s
+                        .lock()
+                        .unwrap()
+                        .take_part(w, clock.elapsed().as_secs_f64());
+                    let (i, attempt_id) = match next {
+                        Err(()) => break,
+                        Ok(Some(v)) => v,
+                        Ok(None) => {
+                            thread::sleep(Duration::from_millis(20));
+                            continue;
                         }
-                        state.take_part(matches!(p.mode, Mode::Video(_)))
-                    };
-                    let Some(i) = next else {
-                        thread::sleep(Duration::from_millis(20));
-                        continue;
                     };
                     let t = Instant::now();
                     // Only this coordinator can publish. A late worker owns its
                     // private directory and channel until it finishes normally.
                     let plan = p.clone();
                     let base = dir.to_owned();
+                    let (live, broken) = (s.clone(), broken.clone());
                     let mut conn = channel.take();
                     let attempt = thread::spawn(move || {
                         let mut m = Meter::default();
@@ -414,14 +602,22 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
                             let tmp = tempfile::tempdir_in(
                                 base.parent().context(crate::i18n::tr("Папка"))?,
                             )?;
-                            if matches!(plan.mode, Mode::Video(_)) {
+                            if plan.video() {
                                 let file = plan.part(i);
                                 fs::hard_link(base.join(&file), tmp.path().join(file))?;
                             }
                             if let Some(c) = &mut conn {
                                 remote(c, &plan, i, tmp.path(), &mut m)?;
                             } else {
-                                process(&plan, i, tmp.path(), &|| Ok(()))?;
+                                // Повтор выиграл другой ПК — здесь считать дальше незачем.
+                                m.fallback = process(&plan, i, tmp.path(), &broken, &|| {
+                                    ensure!(
+                                        live.lock().unwrap().current(i, attempt_id),
+                                        "Часть уже готова"
+                                    );
+                                    Ok(())
+                                })?
+                                .1;
                                 m.work = t.elapsed().as_secs_f64();
                             }
                             Ok(tmp)
@@ -429,15 +625,22 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
                         (conn, m, result)
                     });
                     while !attempt.is_finished() {
-                        if !s.lock().unwrap().running.contains_key(&i) {
-                            return;
+                        {
+                            let mut g = s.lock().unwrap();
+                            if !g.current(i, attempt_id) {
+                                if peer.is_none() {
+                                    break;
+                                }
+                                g.queue().lost(w, crate::i18n::tr("Часть уже готова"));
+                                return;
+                            }
                         }
                         thread::sleep(Duration::from_millis(5));
                     }
                     let (conn, m, result) = attempt.join().unwrap();
                     channel = conn;
                     let mut g = s.lock().unwrap();
-                    if !g.running.contains_key(&i) {
+                    if !g.current(i, attempt_id) {
                         continue;
                     }
                     let mut r = result.and_then(|tmp| {
@@ -466,7 +669,9 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
                         sum.work += m.work;
                         sum.transfer += m.transfer;
                     }
-                    if !g.finish(&name, i, t.elapsed().as_secs_f32(), r) {
+                    let now = clock.elapsed().as_secs_f64();
+                    let r = r.map(|()| t.elapsed().as_secs_f32());
+                    if !g.finish(w, (i, attempt_id), &m, now, r) {
                         drop(g);
                         drop(channel.take());
                         if !expired || retried || peer.is_none() {
@@ -486,6 +691,7 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
                             return;
                         };
                         channel = next;
+                        s.lock().unwrap().queue().revive(w);
                         note(
                             s,
                             crate::i18n::trs(format!("{name} вернулся после истечения аренды")),
@@ -498,10 +704,25 @@ fn dispatch(n: &Node, peers: &[Option<Peer>], p: &Plan, dir: &Path, s: &Shared) 
             });
         }
     });
-    ensure!(
-        s.lock().unwrap().done == p.count,
-        "Не осталось исполнителей"
-    );
+    let secs = clock.elapsed().as_secs_f64();
+    let mut g = s.lock().unwrap();
+    ensure!(g.done == p.count, "Не осталось исполнителей");
+    for (name, (count, reason)) in g.fallbacks.clone() {
+        g.notes.push(crate::i18n::trs(format!(
+            "{name} · {count} частей закодировал процессор, а не видеокарта · {reason}"
+        )));
+    }
+    let q = g.queue();
+    if q.len_workers() > 1
+        && let Some((w, single)) = q.best_single()
+    {
+        let line = format!(
+            "Один лучший ПК ({}) закончил бы примерно за {single:.1} с, вместе {secs:.1} с · {:.2}× (расчёт по измеренным скоростям)",
+            q.worker(w).name,
+            single / secs
+        );
+        g.notes.push(crate::i18n::trs(line));
+    }
     Ok(())
 }
 struct Info {
@@ -578,9 +799,9 @@ fn video(
     let start = Instant::now();
     let info = probe(input)?;
     stage(s, crate::i18n::tr("Подсчёт"), start);
-    let (ffv1, compare) = {
+    let (ffv1, compare, nvenc) = {
         let g = s.lock().unwrap();
-        (g.ffv1, g.compare)
+        (g.ffv1, g.compare, g.nvenc)
     };
     let mut copy = !ffv1;
     loop {
@@ -590,7 +811,12 @@ fn video(
         let parts = split_video(d, input, &info, chunk, copy, s);
         stage(s, crate::i18n::tr("Нарезка"), split_start);
         let plan = match parts {
-            Ok(p) => p,
+            Ok(mut p) => {
+                if nvenc {
+                    p.mode = Mode::VideoNvenc(copy);
+                }
+                p
+            }
             Err(e) if copy => {
                 note(
                     s,
@@ -631,29 +857,19 @@ fn video(
                 ff()?
                     .args(["-protocol_whitelist", "file", "-i"])
                     .arg(input)
-                    .args([
-                        "-map",
-                        "0:v:0",
-                        "-map",
-                        "0:a:0?",
-                        "-c:a",
-                        "aac",
-                        "-c:v",
-                        "libx264",
-                        "-preset",
-                        "medium",
-                        "-crf",
-                        "20",
-                        "-bf",
-                        "0",
-                        "-threads:v",
-                        "0",
-                        "-pix_fmt",
-                        "yuv420p",
-                    ])
+                    .args(["-map", "0:v:0", "-map", "0:a:0?", "-c:a", "aac"])
+                    .args(encoder(nvenc))
                     .arg(d.join("mono.mp4")),
                 &|| Ok(()),
             )?;
+            if nvenc && !s.lock().unwrap().fallbacks.is_empty() {
+                note(
+                    s,
+                    crate::i18n::tr(
+                        "Часть фрагментов закодировал процессор, поэтому сравнение с одним ПК неточно",
+                    ),
+                );
+            }
             note(
                 s,
                 crate::i18n::trs(format!(
@@ -823,6 +1039,7 @@ fn assemble(d: &Path, count: u32, input: &Path, info: &Info, s: &Shared) -> Resu
 #[derive(Default)]
 pub struct Panel {
     ffv1: bool,
+    nvenc: bool,
     compare: bool,
     render: bool,
     duplicate_render: bool,
@@ -846,16 +1063,8 @@ impl Panel {
             self.chunk = 120;
             self.count = 10;
             self.ext = "png".into();
-            let dist = Path::new(r"G:\Desktop\BlackFoxLink-rs\dist");
             self.link = binary("bflink.exe")
                 .ok()
-                .or_else(|| {
-                    fs::read_dir(dist)
-                        .ok()?
-                        .flatten()
-                        .map(|e| e.path().join("bflink.exe"))
-                        .find(|p| p.is_file())
-                })
                 .map(|p| p.display().to_string())
                 .unwrap_or_default();
             self.progress.lock().unwrap().finished = true;
@@ -904,6 +1113,15 @@ impl Panel {
                     &mut self.ffv1,
                     true,
                     crate::i18n::tr("FFV1 (точно по кадрам)"),
+                );
+            });
+            ui.horizontal_wrapped(|ui| {
+                ui.label(crate::i18n::tr("Кодер"));
+                ui.radio_value(&mut self.nvenc, false, crate::i18n::tr("Процессор (x264)"));
+                ui.radio_value(
+                    &mut self.nvenc,
+                    true,
+                    crate::i18n::tr("Видеокарта NVIDIA (NVENC)"),
                 );
             });
             ui.checkbox(
@@ -956,6 +1174,7 @@ impl Panel {
                 let mut g = s.lock().unwrap();
                 g.duplicate_render = self.duplicate_render;
                 g.ffv1 = self.ffv1;
+                g.nvenc = self.nvenc;
                 g.compare = self.compare;
             }
             let n = n.clone();
@@ -1085,19 +1304,130 @@ impl Panel {
 #[test]
 fn retry() {
     let mut state = Progress::default();
-    state.split(&Plan {
-        mode: Mode::Video(false),
-        first: 7,
-        count: 3,
-    });
-    assert_eq!(state.pending.pop_front(), Some(7));
-    assert!(!state.finish("B", 7, 1., Err(anyhow::anyhow!("disconnect"))));
-    assert_eq!(state.pending, [7, 8, 9]);
-    while let Some(i) = state.pending.pop_front() {
-        assert!(state.finish("C", i, 1., Ok(())))
+    let worker = |name: &str, pc| Worker {
+        name: name.into(),
+        pc,
+        local: true,
+        ..Default::default()
+    };
+    state.split(
+        &Plan {
+            mode: Mode::Video(false),
+            first: 7,
+            count: 3,
+        },
+        &[1; 3],
+        vec![worker("B", 0), worker("C", 1)],
+    );
+    let m = Meter {
+        work: 1.,
+        ..Default::default()
+    };
+    let lost = state.take_part(0, 0.).unwrap().unwrap();
+    assert_eq!(lost.0, 7);
+    assert!(!state.finish(0, lost, &m, 1., Err(anyhow::anyhow!("disconnect"))));
+    let mut seen = vec![];
+    while let Ok(Some(part)) = state.take_part(1, 1.) {
+        seen.push(part.0);
+        assert!(state.finish(1, part, &m, 2., Ok(1.)));
+        // Потерянная попытка больше ничего не меняет.
+        assert!(!state.current(lost.0, lost.1));
     }
+    assert_eq!(seen, [7, 8, 9]);
     assert_eq!(state.done, 3);
-    assert_eq!(state.contributions["C"].0, 3)
+    assert_eq!(state.contributions["C"].0, 3);
+    assert!(!state.contributions.contains_key("B"));
+}
+
+/// Видеокарта не справилась: часть кодирует процессор, а отчёт называет ПК и причину.
+#[test]
+fn nvenc_fallback_is_reported() -> Result<()> {
+    if tools().is_err() {
+        println!("Нет ffmpeg/ffprobe");
+        return Ok(());
+    }
+    let base = std::env::current_dir()?.join("target");
+    fs::create_dir_all(&base)?;
+    let tmp = tempfile::tempdir_in(base)?;
+    let d = tmp.path();
+    let plan = Plan {
+        first: 0,
+        count: 2,
+        mode: Mode::VideoNvenc(true),
+    };
+    for i in 0..2 {
+        run(
+            ff()?
+                .args(["-f", "lavfi", "-i", "testsrc2=size=320x240:rate=24"])
+                .args(["-frames:v", "24", "-c:v", "libx264"])
+                .arg(d.join(plan.part(i))),
+            &|| Ok(()),
+        )?;
+    }
+    let codec = |p: &Path| -> Result<String> {
+        let o = Command::new(binary("ffprobe.exe")?)
+            .args(["-v", "error", "-show_entries", "stream=codec_name"])
+            .args(["-of", "csv=p=0"])
+            .arg(p)
+            .output()?;
+        Ok(String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    };
+    // Причина уже известна: видеокарту повторно не пробуем.
+    let broken: Broken = Mutex::new(Some("нет видеокарты".into()));
+    let (out, reason) = process(&plan, 0, d, &broken, &|| Ok(()))?;
+    assert_eq!(reason.as_deref(), Some("нет видеокарты"));
+    assert_eq!(codec(&out)?, "h264");
+    fs::remove_file(&out)?;
+    // Настоящая попытка: либо кодирует видеокарта, либо названа причина отказа.
+    let broken = Broken::default();
+    let (out, reason) = process(&plan, 0, d, &broken, &|| Ok(()))?;
+    println!("NVENC здесь: {reason:?}");
+    assert_eq!(codec(&out)?, "h264");
+    assert_eq!(reason, *broken.lock().unwrap());
+    fs::remove_file(&out)?;
+
+    // Другой ПК сообщает о замене кодера по сети.
+    let node = Node::start("127.0.0.1:0".parse()?, &d.join("A"))?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let std::net::SocketAddr::V4(addr) = listener.local_addr()? else {
+        unreachable!()
+    };
+    let other = Identity::new(addr, 8)?;
+    let peer = Peer {
+        addr,
+        key: other.key(),
+    };
+    let ready = d.join("ready.mp4");
+    process(&plan, 1, d, &Mutex::new(Some("тест".into())), &|| Ok(()))?;
+    fs::rename(d.join(plan.result(1)), &ready)?;
+    let worker = thread::spawn(move || -> Result<()> {
+        let mut c = other.handshake(listener.accept()?.0, None)?;
+        ensure!(matches!(c.get::<Request>(65536)?, Request::VideoTools));
+        c.put(&Reply::Ready)?;
+        let mut c = other.handshake(listener.accept()?.0, None)?;
+        ensure!(matches!(c.get::<Request>(65536)?, Request::Batch(_)));
+        c.put(&Reply::Ready)?;
+        while let Some((_, size)) = c.get::<Option<(u32, u64)>>(128)? {
+            receive(&mut c, size, |_| Ok(()), || Ok(()))?;
+            c.put(&Reply::Alive)?;
+            c.put(&Reply::Output("драйвер устарел".into()))?;
+            let mut f = File::open(&ready)?;
+            let len = f.metadata()?.len();
+            c.put(&Reply::Size(len))?;
+            send_file(&mut c, &mut f, len, || Ok(()), |_, _| {})?;
+        }
+        Ok(())
+    });
+    let s = Shared::default();
+    dispatch(&node, &[Some(peer)], &plan, d, &s)?;
+    worker.join().unwrap()?;
+    let g = s.lock().unwrap();
+    assert_eq!(
+        g.fallbacks[&addr.to_string()],
+        (2, "драйвер устарел".to_owned())
+    );
+    assert!(g.notes.iter().any(|n| n.contains("драйвер устарел")));
+    Ok(())
 }
 
 #[test]

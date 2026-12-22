@@ -8,7 +8,7 @@
 //!   клиенты, DACL: SYSTEM и интерактивные пользователи). Клиент принимается, только если его EXE —
 //!   копия службы или подписан ключом владельца (`.exe.sig`). Брокер запускает программу в сеансе
 //!   пользователя с повышенным (связанным) токеном или выполняет команду с правами системы.
-//! - Узел обращается к брокеру только в режиме единого компьютера, при активной плашке и журнале
+//! - Узел к брокеру не обращается: ручной запуск программы с другого ПК подтверждает владелец
 //!   (см. `node.rs`). Это не обход UAC: права выдал администратор при установке службы.
 //! - При входе пользователя служба запускает OnePC в его сеансе, если это включено при установке.
 use anyhow::{Context, Result, bail, ensure};
@@ -548,7 +548,7 @@ fn install(autostart_ui: bool) -> Result<()> {
     );
     let s = Sc(h);
     let mut text = wide(crate::i18n::tr(
-        "Узел OnePC Plus: режим единого компьютера. Удаление: onepc-plus.exe --uninstall-service",
+        "OnePC Plus: открывает программу при входе в Windows. Удаление: onepc-plus.exe --uninstall-service",
     ));
     let desc = SERVICE_DESCRIPTIONW {
         lpDescription: text.as_mut_ptr(),
@@ -563,6 +563,11 @@ fn install(autostart_ui: bool) -> Result<()> {
         wait_state(&s, SERVICE_RUNNING, Duration::from_secs(15)),
         "Служба не перешла в рабочее состояние"
     );
+    // Без ярлыка программу в Program Files не найти. Ошибка ярлыка установку не отменяет.
+    let links = crate::desktop::shell::program_link_dirs();
+    if let Err(e) = crate::desktop::shell::put_program_links(&links, &dst) {
+        eprintln!("OnePC Plus: ярлык: {e:#}");
+    }
     Ok(())
 }
 
@@ -583,6 +588,13 @@ fn uninstall(remove_files: bool) -> Result<()> {
     if remove_files && let Ok(dir) = install_dir() {
         for f in ["onepc-plus.exe", "onepc-plus.exe.sig", "autostart-ui"] {
             let _ = fs::remove_file(dir.join(f));
+        }
+        let exe = dir.join("onepc-plus.exe");
+        let links = crate::desktop::shell::program_link_dirs();
+        let _ = crate::desktop::shell::remove_program_links(&links, &exe);
+        // Копии прежних сборок, оставшиеся после обновлений.
+        for old in crate::restart::old_names(&exe).chain([exe.with_extension("exe.sig.old")]) {
+            let _ = fs::remove_file(old);
         }
         let _ = fs::remove_dir(&dir);
     }

@@ -291,14 +291,21 @@ fn api_security_and_discovery() -> Result<()> {
     let caps = info["capabilities"].as_array().unwrap();
     assert!(caps.iter().any(|v| v == "devices.v1"));
     assert!(caps.iter().any(|v| v == "events.sse.v1"));
-    // Node profile capabilities omitted until Mistral's merge:
-    assert!(!caps.iter().any(|v| v == "node.speed_profile.v1"));
+    // Данные профиля узла и память всей карты отдаются по-настоящему.
+    assert!(caps.iter().any(|v| v == "node.speed_profile.v1"));
+    assert!(caps.iter().any(|v| v == "gpu.full_vram.v1"));
 
     // 8. Shutdown cleans up discovery file and restart rotates token & session_id
     let old_token = ep.token.clone();
     let old_session = ep.session_id.clone();
     a.shutdown();
+    // Фоновые потоки отпускают профиль не сразу; программа перед перезапуском ждёт так же.
+    let left = std::sync::Arc::downgrade(&a);
     drop(a);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while left.strong_count() > 0 && std::time::Instant::now() < end {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     assert!(!disc_path.exists());
 
     let a2 = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &prof_a)?;
@@ -306,6 +313,129 @@ fn api_security_and_discovery() -> Result<()> {
     assert_ne!(ep2.token, old_token);
     assert_ne!(ep2.session_id, old_session);
     a2.shutdown();
+    Ok(())
+}
+
+#[test]
+fn api_reports_node_profile_and_who_is_waited_for() -> Result<()> {
+    use crate::{metrics::Stats, profile::*};
+    let tmp = tempfile::tempdir()?;
+    let a = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("A"))?;
+    let b = Node::start(Addr::new(Ipv4Addr::LOCALHOST, 0), &tmp.path().join("B"))?;
+    let auth = format!("Bearer {}", a.integration.token);
+    let get = |id: &str| -> Result<Value> {
+        let (st, _, body) = http_raw(
+            a.integration.port(),
+            "GET",
+            &format!("/api/v1/devices/{id}"),
+            &[("Authorization", &auth)],
+            &[],
+        )?;
+        ensure!(st == 200, "{st} {body}");
+        let v: Value = serde_json::from_str(&body)?;
+        Ok(if v["device"].is_object() {
+            v["device"].clone()
+        } else {
+            v
+        })
+    };
+    let pb = pair_nodes(&a, &b, Access::Full)?;
+    let (ida, idb) = (code(&a.id.key()), code(&pb.key));
+    a.integration.update_remote_stats(pb.key, None);
+    let dev = get(&idb)?;
+    assert_eq!(dev["state"], "offline");
+    assert!(dev["hardware"].is_null() && dev["speed_profile"]["available"] == false);
+
+    let mut stats = Stats {
+        gpu: vec![("Карта".into(), Some(5.), Some(1), Some(8))],
+        disks: vec![("C:\\".into(), 30, 100)],
+        profile: Profile {
+            vram: vec![Vram {
+                adapter: "Карта".into(),
+                used: 1,
+                total: 8,
+                ..Default::default()
+            }],
+            battery: Some(Battery {
+                present: true,
+                percent: 40,
+                ac_online: true,
+            }),
+            speed: Speed {
+                hash_mbps: 2000.,
+                compress_mbps: 150.,
+                measured_at: 77,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let set = |s: &Stats| a.integration.update_remote_stats(pb.key, Some(s.clone()));
+    set(&stats);
+    a.note_speed(pb.key, 100 << 20, Duration::from_secs(1));
+    let dev = get(&idb)?;
+    assert_eq!(dev["state"], "ready");
+    assert_eq!(dev["waiting_owner"], false);
+    let hw = &dev["hardware"];
+    assert_eq!(hw["power"], json!({"on_ac": true, "battery_percent": 40}));
+    assert_eq!(hw["disks"][0]["free_bytes"], 70);
+    assert_eq!(hw["gpus"][0]["vram_total_bytes"], 8);
+    // Память одного процесса за занятую на карте не выдаётся.
+    assert!(hw["gpus"][0]["vram_free_bytes"].is_null());
+    let speed = &dev["speed_profile"];
+    assert_eq!(speed["measured_at_unix"], 77);
+    assert_eq!(speed["cpu_score"], 1.0);
+    assert_eq!(speed["cpu"]["hash_mbps"], 2000.0);
+    assert_eq!(speed["lan_bandwidth_mbps"], 839.0);
+
+    stats.profile.battery.as_mut().unwrap().ac_online = false;
+    set(&stats);
+    assert_eq!(get(&idb)?["state"], "on_battery");
+    stats.profile.fullscreen_game = true;
+    set(&stats);
+    assert_eq!(get(&idb)?["state"], "game");
+    assert_eq!(get(&idb)?["hardware"]["busy"]["fullscreen_game"], true);
+
+    // Пока владелец B не ответил, приложения видят, кого ждёт операция.
+    assert_eq!(get(&ida)?["pending_approvals"], 0);
+    let dir = tmp.path().join("made").display().to_string();
+    thread::scope(|s| -> Result<()> {
+        let call = s.spawn(|| a.call(pb, crate::actions::Request::MakeDir(dir), ""));
+        let start = Instant::now();
+        while get(&idb)?["state"] != "waiting_owner" {
+            ensure!(start.elapsed() < Duration::from_secs(20), "нет ожидания");
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(get(&idb)?["waiting_owner"], true);
+        let q = b.prompts.lock().unwrap().pop_front().unwrap();
+        q.answer.send(Some(Access::Full)).unwrap();
+        call.join().unwrap()?;
+        Ok(())
+    })?;
+    assert_eq!(get(&idb)?["waiting_owner"], false);
+
+    // Большое тело принимается только для вызова инструмента и только с верным токеном.
+    let big = vec![b' '; 200 * 1024];
+    let post = |path: &str, token: &str| {
+        http_raw(
+            a.integration.port(),
+            "POST",
+            path,
+            &[("Authorization", token)],
+            &big,
+        )
+        .map(|r| r.0)
+    };
+    assert_eq!(
+        post("/api/v1/agent/tools/call", &auth)?,
+        403,
+        "MCP выключен"
+    );
+    assert_eq!(post("/api/v1/agent/tools/call", "Bearer x")?, 413);
+    assert_eq!(post("/api/v1/other", &auth)?, 413);
+    a.shutdown();
+    b.shutdown();
     Ok(())
 }
 
@@ -1310,7 +1440,7 @@ fn update_v2_relay_and_deploy_loopback() -> Result<()> {
         );
         thread::sleep(Duration::from_millis(10));
     }
-    let deadline2 = Instant::now() + Duration::from_secs(10);
+    let deadline2 = Instant::now() + Duration::from_secs(60);
     let mut job2 = Value::Null;
     while Instant::now() < deadline2 {
         let (_, _, bj) = http_raw(

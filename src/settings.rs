@@ -10,6 +10,19 @@ use crate::prefs::{self, Prefs, Theme, FPS_CHOICES};
 use eframe::egui::{self, Color32, RichText, Ui};
 
 /// Theme and scale from the settings.
+/// Стрелки и точки «↑ ↓ ●» во встроенных шрифтах egui нет: запасным служит системный Segoe UI Symbol.
+pub fn add_symbols(ctx: &egui::Context) {
+    let root = std::env::var_os("SystemRoot").unwrap_or_default();
+    let path = std::path::Path::new(&root).join(r"Fonts\seguisym.ttf");
+    let Ok(data) = std::fs::read(path) else { return };
+    let mut fonts = egui::FontDefinitions::default();
+    let font = std::sync::Arc::new(egui::FontData::from_owned(data));
+    fonts.font_data.insert("symbols".into(), font);
+    for list in fonts.families.values_mut() {
+        list.push("symbols".into());
+    }
+    ctx.set_fonts(fonts);
+}
 pub fn apply_look(ctx: &egui::Context) {
     let p = prefs::get();
     ctx.set_visuals(match p.theme {

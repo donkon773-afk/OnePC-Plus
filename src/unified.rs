@@ -6,9 +6,10 @@ use ring::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{HashMap, HashSet},
     num::NonZeroU32,
     sync::{
-        Mutex,
+        Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     time::SystemTime,
@@ -80,14 +81,17 @@ impl Owner {
         }
     }
 }
+/// Единый компьютер с несколькими ПК сразу: у каждой пары свой сеанс, плашка с горячей
+/// клавишей одна на всех и выключает все.
 #[derive(Default)]
 pub struct Mode {
-    connecting: Mutex<()>,
-    live: Mutex<Option<Session>>,
+    connecting: Mutex<HashSet<Key>>,
+    banner: Mutex<Weak<capture::Banner>>,
+    live: Mutex<HashMap<Key, Session>>,
 }
 struct Session {
-    key: Key,
-    banner: capture::Banner,
+    banner: Arc<capture::Banner>,
+    active: Arc<AtomicBool>,
     socket: Channel,
     incoming: Option<String>,
     outgoing: Option<String>,
@@ -100,36 +104,87 @@ impl Drop for Session {
 }
 impl Session {
     fn cancel(&self) {
-        self.banner.0.store(false, Ordering::Release);
+        self.active.store(false, Ordering::Release);
         self.socket.shutdown();
+    }
+    fn permit(&self) -> Permit {
+        Permit {
+            active: self.active.clone(),
+            banner: self.banner.0.clone(),
+        }
+    }
+}
+/// Разрешение сеанса на одну операцию. Операция держит его до конца: горячая клавиша
+/// гасит флаг плашки, и начатое прерывается сразу, не дожидаясь закрытия сеансов.
+pub struct Permit {
+    active: Arc<AtomicBool>,
+    banner: Arc<AtomicBool>,
+}
+impl Permit {
+    pub fn alive(&self) -> bool {
+        self.active.load(Ordering::Acquire) && self.banner.load(Ordering::Acquire)
+    }
+}
+/// Пока жив, второе включение с тем же ПК не начнётся.
+struct Connecting<'a>(&'a Mode, Key);
+impl Drop for Connecting<'_> {
+    fn drop(&mut self) {
+        self.0.connecting.lock().unwrap().remove(&self.1);
     }
 }
 impl Mode {
     pub fn busy(&self) -> bool {
-        self.connecting.try_lock().is_err() || self.live.lock().unwrap().is_some()
+        !self.connecting.lock().unwrap().is_empty() || !self.live.lock().unwrap().is_empty()
     }
     pub fn stop(&self, key: Option<Key>) {
-        let live = self.live.lock().unwrap();
-        if let Some(s) = live.as_ref().filter(|s| key.is_none_or(|k| s.key == k)) {
-            s.cancel();
+        for (k, s) in self.live.lock().unwrap().iter() {
+            if key.is_none_or(|key| key == *k) {
+                s.cancel();
+            }
         }
     }
-    pub fn permit(&self, key: Key, r: &Request) -> Option<Arc<AtomicBool>> {
+    /// Разрешение без вопроса владельцу. Здесь только то, что обещает текст первого
+    /// включения: команды и правки файлов подтверждаются отдельно.
+    pub fn permit(&self, key: Key, r: &Request) -> Option<Permit> {
         if !matches!(
             r,
-            Request::Windows
-                | Request::MakeDir(_)
-                | Request::Inbox(..)
-                | Request::AgentShell { .. }
-                | Request::AgentWriteFile { .. }
-                | Request::AgentEditFile { .. }
-                | Request::AgentRollback { .. }
+            Request::Windows | Request::MakeDir(_) | Request::Inbox(..)
         ) {
             return None;
         }
-        let session = self.live.lock().unwrap();
-        let s = session.as_ref()?;
-        (s.key == key && s.banner.0.load(Ordering::Acquire)).then(|| s.banner.0.clone())
+        let permit = self.live.lock().unwrap().get(&key)?.permit();
+        permit.alive().then_some(permit)
+    }
+    pub fn active(&self, key: Key) -> bool {
+        self.permit(key, &Request::Windows).is_some()
+    }
+    fn connect(&self, key: Key) -> Result<Connecting<'_>> {
+        ensure!(self.connecting.lock().unwrap().insert(key), "Режим занят");
+        let guard = Connecting(self, key);
+        ensure!(
+            !self.live.lock().unwrap().contains_key(&key),
+            "Уже включено"
+        );
+        Ok(guard)
+    }
+    fn show_banner(&self) -> Result<Arc<capture::Banner>> {
+        let mut shared = self.banner.lock().unwrap();
+        if let Some(b) = shared.upgrade()
+            && b.0.load(Ordering::Acquire)
+        {
+            return Ok(b);
+        }
+        // Погашенная плашка отдаёт горячую клавишу не мгновенно.
+        let mut wait = 0;
+        let banner = loop {
+            match capture::Banner::show(true) {
+                Err(_) if wait < 10 => wait += 1,
+                done => break Arc::new(done?),
+            }
+            thread::sleep(Duration::from_millis(50));
+        };
+        *shared = Arc::downgrade(&banner);
+        Ok(banner)
     }
 }
 // Secrets travel only inside the authenticated channel, never in Request or Reply debug output.
@@ -215,11 +270,11 @@ impl Node {
         }
         Ok(())
     }
-    fn activate(&self, c: &Channel, banner: capture::Banner, epoch: usize) -> Result<()> {
+    fn activate(&self, c: &Channel, banner: Arc<capture::Banner>, epoch: usize) -> Result<()> {
         let mut live = self.mode.live.lock().unwrap();
         ensure!(
             banner.0.load(Ordering::Acquire)
-                && live.is_none()
+                && !live.contains_key(&c.peer)
                 && self.epoch(c.peer) == epoch
                 && !self.stopped()
                 && self.grants.lock().unwrap().contains_key(&c.peer),
@@ -229,26 +284,24 @@ impl Node {
             "{} Единый компьютер включён",
             code(&c.peer)
         )))?;
-        *live = Some(Session {
-            key: c.peer,
-            banner,
-            socket: c.opposite()?,
-            incoming: None,
-            outgoing: None,
-            draft: String::new(),
-        });
+        live.insert(
+            c.peer,
+            Session {
+                banner,
+                active: Arc::new(AtomicBool::new(true)),
+                socket: c.opposite()?,
+                incoming: None,
+                outgoing: None,
+                draft: String::new(),
+            },
+        );
         Ok(())
     }
     pub fn receive_mode(&self, c: &mut Channel, addr: Addr) -> Result<Reply> {
-        let _lock = self
-            .mode
-            .connecting
-            .try_lock()
-            .map_err(|_| anyhow::anyhow!("Режим занят"))?;
         let key = c.peer;
+        let connecting = self.mode.connect(key)?;
         let epoch = self.epoch(key);
         ensure!(self.mutual(key), "Нужен взаимный полный доступ");
-        ensure!(self.mode.live.lock().unwrap().is_none(), "Уже включено");
         let owner = self.owner(key);
         if let Some(o) = &owner {
             o.available()?;
@@ -266,7 +319,7 @@ impl Node {
         } else {
             ensure!(login.replacement.is_some(), "Не задан пароль");
         }
-        let banner = capture::Banner::show(true)?;
+        let banner = self.mode.show_banner()?;
         if let Some(credential) = login.replacement {
             self.store_owner(
                 Owner {
@@ -285,6 +338,7 @@ impl Node {
         c.put(&Reply::Ready)?;
         ready(c)?;
         self.activate(c, banner, epoch)?;
+        drop(connecting);
         self.exchange(c, false);
         Ok(Reply::Ready)
     }
@@ -294,14 +348,9 @@ impl Node {
         password: String,
         new: String,
     ) -> Result<()> {
-        let _lock = self
-            .mode
-            .connecting
-            .try_lock()
-            .map_err(|_| anyhow::anyhow!("Режим занят"))?;
+        let _connecting = self.mode.connect(p.key)?;
         let epoch = self.epoch(p.key);
         ensure!(self.mutual(p.key), "Нужен взаимный полный доступ");
-        ensure!(self.mode.live.lock().unwrap().is_none(), "Уже включено");
         let owner = self.owner(p.key);
         if let Some(o) = &owner {
             o.available()?;
@@ -326,7 +375,9 @@ impl Node {
         drop(new);
         let mut c = self.id.connect(p.addr, p.key)?;
         c.put(&Request::Unified)?;
+        let waiting = self.watch_answer(&c, p, &Request::Unified);
         ready(&mut c)?;
+        drop(waiting);
         c.read_timeout(5)?;
         let (challenge, salt): (Key, Option<Key>) = c.get(1024)?;
         ensure!(
@@ -360,7 +411,7 @@ impl Node {
                 code(&p.key)
             )))?;
         }
-        let banner = capture::Banner::show(true)?;
+        let banner = self.mode.show_banner()?;
         c.put(&Reply::Ready)?;
         ready(&mut c)?;
         self.activate(&c, banner, epoch)?;
@@ -386,7 +437,7 @@ impl Node {
                             .live
                             .lock()
                             .unwrap()
-                            .as_mut()
+                            .get_mut(&c.peer)
                             .context(crate::i18n::tr("Остановлено"))?
                             .incoming = Some(text);
                     }
@@ -397,8 +448,10 @@ impl Node {
                 }
                 let next = {
                     let mut live = self.mode.live.lock().unwrap();
-                    let s = live.as_mut().context(crate::i18n::tr("Остановлено"))?;
-                    ensure!(s.banner.0.load(Ordering::Acquire), "Режим выключен");
+                    let s = live
+                        .get_mut(&c.peer)
+                        .context(crate::i18n::tr("Остановлено"))?;
+                    ensure!(s.permit().alive(), "Режим выключен");
                     s.outgoing.take()
                 };
                 c.put(&next)?;
@@ -409,7 +462,7 @@ impl Node {
             }
         };
         let result = run();
-        self.mode.live.lock().unwrap().take();
+        self.mode.live.lock().unwrap().remove(&c.peer);
         let reason = result.err().map(|e| e.to_string()).unwrap_or_default();
         let _ = self.audit(&crate::i18n::trs(format!(
             "{} Единый компьютер выключен · {reason}",
@@ -427,49 +480,47 @@ pub struct Panel {
 impl App {
     pub fn mode_panel(&mut self, ui: &mut Ui, n: &Node, p: Peer) {
         let mut live = n.mode.live.lock().unwrap();
-        if let Some(s) = live.as_mut() {
-            if s.key == p.key {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(crate::i18n::tr("Единый компьютер включён"));
-                    if ui.button(crate::i18n::tr("Выключить режим")).clicked() {
-                        s.cancel();
-                    }
+        if let Some(s) = live.get_mut(&p.key) {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(crate::i18n::tr("Единый компьютер включён"));
+                if ui.button(crate::i18n::tr("Выключить режим")).clicked() {
+                    s.cancel();
+                }
+            });
+            ui.label(crate::i18n::trs(format!(
+                "Папка приёма · {}",
+                n.profile.join("Inbox").display()
+            )));
+            ui.label(crate::i18n::tr(
+                "Общий буфер текста · вставьте текст для отправки (до 16 КиБ)",
+            ));
+            ui.text_edit_multiline(&mut s.draft);
+            if ui
+                .add_enabled(
+                    !s.draft.is_empty() && s.draft.len() <= 16384 && s.outgoing.is_none(),
+                    egui::Button::new(crate::i18n::tr("Отправить текст")),
+                )
+                .clicked()
+            {
+                match n.audit(&crate::i18n::trs(format!(
+                    "{} отправка текста, {} байт",
+                    code(&p.key),
+                    s.draft.len()
+                ))) {
+                    Ok(()) => s.outgoing = Some(std::mem::take(&mut s.draft)),
+                    Err(e) => self.status = e.to_string(),
+                }
+            }
+            if let Some(text) = &s.incoming {
+                ui.label(crate::i18n::tr("Получено от второго ПК"));
+                egui::ScrollArea::vertical().max_height(90.).show(ui, |ui| {
+                    ui.monospace(text);
                 });
-                ui.label(crate::i18n::trs(format!(
-                    "Папка приёма · {}",
-                    n.profile.join("Inbox").display()
-                )));
-                ui.label(crate::i18n::tr(
-                    "Общий буфер текста · вставьте текст для отправки (до 16 КиБ)",
-                ));
-                ui.text_edit_multiline(&mut s.draft);
                 if ui
-                    .add_enabled(
-                        !s.draft.is_empty() && s.draft.len() <= 16384 && s.outgoing.is_none(),
-                        egui::Button::new(crate::i18n::tr("Отправить текст")),
-                    )
+                    .button(crate::i18n::tr("Копировать в буфер Windows"))
                     .clicked()
                 {
-                    match n.audit(&crate::i18n::trs(format!(
-                        "{} отправка текста, {} байт",
-                        code(&p.key),
-                        s.draft.len()
-                    ))) {
-                        Ok(()) => s.outgoing = Some(std::mem::take(&mut s.draft)),
-                        Err(e) => self.status = e.to_string(),
-                    }
-                }
-                if let Some(text) = &s.incoming {
-                    ui.label(crate::i18n::tr("Получено от второго ПК"));
-                    egui::ScrollArea::vertical().max_height(90.).show(ui, |ui| {
-                        ui.monospace(text);
-                    });
-                    if ui
-                        .button(crate::i18n::tr("Копировать в буфер Windows"))
-                        .clicked()
-                    {
-                        ui.ctx().copy_text(text.clone());
-                    }
+                    ui.ctx().copy_text(text.clone());
                 }
             }
             return;
@@ -484,7 +535,7 @@ impl App {
             }
             return;
         }
-        ui.label(crate::i18n::tr("Без запросов доступны приём новых файлов в Inbox, создание папок, список окон и обмен текстом. Для запуска программ и других изменений нужно подтверждение."));
+        ui.label(crate::i18n::tr("Без запросов доступны приём новых файлов в Inbox, создание папок, списки окон и мониторов и обмен текстом. Команды, запуск программ и правка файлов по-прежнему требуют подтверждения."));
         self.service_row(ui);
         let first = n.owner(p.key).is_none();
         ui.label(if first {
@@ -525,14 +576,15 @@ impl App {
 }
 
 impl App {
-    /// Служба «OnePC Plus Node»: установка и удаление через один запрос UAC.
+    /// Служба «OnePC Plus Node»: установка и удаление через один запрос UAC. Права программам с
+    /// других ПК она не меняет: их запускает сам узел, после вопроса владельцу.
     fn service_row(&mut self, ui: &mut Ui) {
         let installed = crate::service::installed();
         ui.horizontal_wrapped(|ui| {
             ui.label(if installed {
-                crate::i18n::tr("Служба OnePC Plus Node установлена: в режиме программы запускаются с правами администратора без окна UAC.")
+                crate::i18n::tr("Служба OnePC Plus Node установлена: при входе в Windows она открывает OnePC Plus с правами администратора без окна UAC, если это включено при установке.")
             } else {
-                crate::i18n::tr("Служба не установлена: программы в режиме запускаются с обычными правами.")
+                crate::i18n::tr("Служба не установлена: OnePC Plus не открывается сам при входе в Windows.")
             });
             let (text, flag) = if installed {
                 (crate::i18n::tr("Удалить службу"), "--uninstall-service")
@@ -546,6 +598,7 @@ impl App {
                 });
             }
         });
+        ui.small(crate::i18n::tr("Запуск программы вручную на другом ПК подтверждает его владелец, со службой и без неё. Без вопроса работают только команды агента в «доверенной паре» и программы, включённые на том ПК на вкладке «Кластер». Программа получает права администратора, как OnePC Plus на том ПК."));
     }
 }
 
@@ -611,6 +664,10 @@ mod tests {
         let mkdir = || a.call(pb, Request::MakeDir(path.display().to_string()), "");
         mkdir()?;
         assert!(path.is_dir());
+        // Запуск программы и в режиме подтверждает владелец.
+        let run = || a.call(pb, Request::Run("C:\\no-such.exe".into(), vec![]), "");
+        let e = decision(&b, false, run).unwrap_err().to_string();
+        assert!(e.contains("Отклонено"), "{e}");
         let src = a.profile.join("пример.txt");
         std::fs::write(&src, b"123")?;
         let send = || {
@@ -627,13 +684,19 @@ mod tests {
         assert!(b.inbox_path("CON", 1).is_err());
         assert!(a.prompts.lock().unwrap().is_empty() && b.prompts.lock().unwrap().is_empty());
         let text = "секрет буфера";
-        b.mode.live.lock().unwrap().as_mut().unwrap().outgoing = Some(text.into());
+        b.mode
+            .live
+            .lock()
+            .unwrap()
+            .get_mut(&pa.key)
+            .unwrap()
+            .outgoing = Some(text.into());
         wait(|| {
             a.mode
                 .live
                 .lock()
                 .unwrap()
-                .as_ref()
+                .get(&pb.key)
                 .is_some_and(|s| s.incoming.as_deref() == Some(text))
         });
         b.mode.stop(None);
@@ -659,7 +722,8 @@ mod tests {
         begin()?;
         wait(active);
         let flag = a.mode.permit(pb.key, &Request::Windows).unwrap();
-        flag.store(false, Ordering::Release);
+        flag.banner.store(false, Ordering::Release);
+        assert!(!flag.alive());
         assert!(a.mode.permit(pb.key, &Request::Windows).is_none());
         wait(idle);
         b.start_mode(pa, password.into(), new.into())?;
@@ -701,6 +765,115 @@ mod tests {
                     && log.contains("Единый компьютер выключен")
             );
             assert!(!log.contains(password) && !log.contains(new) && !log.contains(text));
+            n.shutdown();
+        }
+        Ok(())
+    }
+
+    /// Три ПК: у `a` режим сразу с `b` и `c`.
+    #[test]
+    fn several_pairs_and_one_emergency_key() -> Result<()> {
+        let root = std::env::current_dir()?.join("target-v2");
+        std::fs::create_dir_all(&root)?;
+        let tmp = tempfile::tempdir_in(root)?;
+        let start = |name: &str| Node::start("127.0.0.1:0".parse()?, &tmp.path().join(name));
+        let (a, b, c) = (start("a")?, start("b")?, start("c")?);
+        let peer = |n: &Node| Peer {
+            key: n.id.key(),
+            addr: n.id.addr,
+        };
+        let (pa, pb, pc) = (peer(&a), peer(&b), peer(&c));
+        for (n, p) in [(&b, pb), (&c, pc)] {
+            decision(n, true, || a.pair(p, "другой".into()))?;
+            decision(&a, true, || n.pair(pa, "A".into()))?;
+        }
+        let (word, other) = ("example-password", "another-password");
+        let begin = |p: Peer, password: &str| a.start_mode(p, password.into(), String::new());
+        let live = |p: Peer| a.mode.permit(p.key, &Request::Windows);
+        let on = |n: &Node, p: Peer| {
+            wait(|| live(p).is_some() && n.mode.permit(pa.key, &Request::Windows).is_some())
+        };
+        let idle = |n: &Node| wait(|| !n.mode.busy());
+
+        // Включаются одновременно и не мешают друг другу.
+        thread::scope(|scope| -> Result<()> {
+            let first = scope.spawn(|| decision(&b, true, || begin(pb, word)));
+            decision(&c, true, || begin(pc, other))?;
+            first.join().unwrap()
+        })?;
+        on(&b, pb);
+        on(&c, pc);
+        assert!(begin(pb, word).is_err(), "второй сеанс с тем же ПК");
+        let banner = || a.mode.banner.lock().unwrap().strong_count();
+        assert_eq!(banner(), 2, "одна плашка на оба сеанса");
+
+        // Конец одного сеанса не задевает другой.
+        let held = live(pc).unwrap();
+        a.mode.stop(Some(pb.key));
+        idle(&b);
+        wait(|| live(pb).is_none() && banner() == 1);
+        assert!(held.alive() && live(pc).is_some());
+        // Неудачное включение — тоже.
+        assert!(begin(pb, "wrong-password").is_err());
+        assert!(held.alive() && banner() == 1);
+        begin(pb, word)?;
+        on(&b, pb);
+
+        // Горячая клавиша обрывает начатое сразу, а не когда сеансы заметят её сами.
+        let size = 16 * 1024 * 1024;
+        let src = tmp.path().join("big.bin");
+        std::fs::write(&src, vec![7u8; size as usize])?;
+        let permits = [live(pb).unwrap(), live(pc).unwrap()];
+        // Обе передачи доходят до середины и ждут нажатия.
+        let halfway = std::sync::Barrier::new(3);
+        thread::scope(|scope| -> Result<()> {
+            let runs = [(&b, "b.bin"), (&c, "c.bin")].map(|(n, name)| {
+                let (src, halfway, permits) = (&src, &halfway, &permits);
+                scope.spawn(move || {
+                    let held = std::cell::Cell::new(false);
+                    let r = Request::Inbox(name.into(), size);
+                    n.transfer(pa, r, src.to_str().unwrap(), |done, total| {
+                        if done * 2 > total && !held.replace(true) {
+                            halfway.wait();
+                            wait(|| permits.iter().all(|p| !p.alive()));
+                        }
+                    })
+                })
+            });
+            halfway.wait();
+            assert!(runs.iter().all(|r| !r.is_finished()));
+            let pressed = Instant::now();
+            {
+                // Сеансы закрыться ещё не могут: их список занят.
+                let sessions = a.mode.live.lock().unwrap();
+                sessions[&pb.key].banner.0.store(false, Ordering::Release);
+                assert!(permits.iter().all(|p| !p.alive()));
+            }
+            for run in runs {
+                assert!(run.join().unwrap().is_err());
+            }
+            println!("остановлено за {:?}", pressed.elapsed());
+            assert!(pressed.elapsed() < Duration::from_secs(10));
+            Ok(())
+        })?;
+        assert_eq!(std::fs::read_dir(a.profile.join("Inbox"))?.count(), 0);
+        for n in [&a, &b, &c] {
+            idle(n);
+        }
+        assert_eq!(banner(), 0);
+        assert!(!permits.iter().any(|p| p.alive()));
+
+        // После остановки режим включается снова: погашенная плашка заменяется новой.
+        begin(pc, other)?;
+        on(&c, pc);
+        assert!(live(pb).is_none());
+        // Отзыв доверия к одному ПК закрывает только его сеанс.
+        begin(pb, word)?;
+        on(&b, pb);
+        a.forget(pc.key)?;
+        idle(&c);
+        assert!(live(pc).is_none() && live(pb).is_some());
+        for n in [&a, &b, &c] {
             n.shutdown();
         }
         Ok(())

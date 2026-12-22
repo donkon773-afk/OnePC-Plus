@@ -64,6 +64,78 @@ fn package_and_rollback() -> Result<()> {
     Ok(())
 }
 
+/// Служба на том же EXE переживает обновление окна и держит прежний файл до перезагрузки ПК.
+#[test]
+fn update_while_old_copy_is_running() -> Result<()> {
+    use std::process::{Command, Stdio};
+    let dir = tempfile::tempdir_in("target-v2")?;
+    let exe = dir.path().join("app.exe");
+    let name = |ext: &str| exe.with_extension(ext);
+    let system = std::env::var_os("SystemRoot").context("SystemRoot")?;
+    fs::copy(
+        std::path::Path::new(&system)
+            .join("System32")
+            .join("PING.EXE"),
+        &exe,
+    )?;
+    let service_image = fs::read(&exe)?;
+    // Процесс не должен остаться и после упавшей проверки.
+    struct Running(std::process::Child);
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut service = Running(
+        Command::new(&exe)
+            .args(["-n", "120", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .spawn()?,
+    );
+    let key = signer();
+    let public = code(key.public_key().as_ref());
+    let update = |version: &str, current: &str, data: &[u8], start: fn() -> Result<()>| {
+        let pkg = Package {
+            manifest: Manifest::sign(&key, version, data),
+            data: data.to_vec(),
+            key: [0; 32],
+            epoch: 0,
+            manual: false,
+        };
+        replace(&exe, &pkg, &public, current, start)
+    };
+    update("1.0.0+2", "1.0.0+1", b"two", || Ok(()))?;
+    assert_eq!(fs::read(name("exe.old"))?, service_image);
+    // Прежний файл занят процессом: обновление берёт другое имя.
+    update("1.0.0+3", "1.0.0+2", b"three", || Ok(()))?;
+    assert_eq!(fs::read(&exe)?, b"three");
+    assert_eq!(fs::read(name("exe.old"))?, service_image);
+    assert_eq!(fs::read(name("exe.old2"))?, b"two");
+    // Сбой новой сборки возвращает именно предыдущую, а не ту, что держит служба.
+    let failed = update("1.0.0+4", "1.0.0+3", b"four", || {
+        anyhow::bail!("failed start")
+    });
+    assert!(failed.is_err());
+    assert_eq!(fs::read(&exe)?, b"three");
+    update("1.0.0+5", "1.0.0+3", b"five", || Ok(()))?;
+    assert_eq!(fs::read(name("exe.old2"))?, b"three");
+    // Отставшее окно из того же файла не ставит сборку старее той, что уже на диске.
+    assert!(update("1.0.0+4", "1.0.0+1", b"four", || panic!()).is_err());
+    assert_eq!(fs::read(&exe)?, b"five");
+    assert!(
+        service.0.try_wait()?.is_none(),
+        "процесс должен был работать всё время"
+    );
+    drop(service);
+    // После перезагрузки файл свободен: снова одно имя, лишние копии убраны.
+    update("1.0.0+6", "1.0.0+5", b"six", || Ok(()))?;
+    assert_eq!(fs::read(&exe)?, b"six");
+    assert_eq!(fs::read(name("exe.old"))?, b"five");
+    assert!(!name("exe.old2").try_exists()?);
+    Ok(())
+}
+
 #[test]
 fn signed_loopback() -> Result<()> {
     let dir = tempfile::tempdir_in("target-v2")?;

@@ -164,6 +164,16 @@ pub struct Integration {
     pub jobs: Mutex<VecDeque<JobRecord>>,
     pub rate_limits: Mutex<HashMap<(Key, String), Instant>>,
     pub idempotency: Mutex<HashMap<String, CachedIdempotency>>,
+    /// Скорость последней объёмной передачи с каждым ПК.
+    pub lan: Mutex<HashMap<Key, LanSpeed>>,
+    link_polled: Mutex<HashMap<Key, Instant>>,
+}
+
+/// Измерено на настоящем копировании, отдельного замера сети нет.
+#[derive(Clone, Copy)]
+pub struct LanSpeed {
+    pub mib_per_sec: f64,
+    pub measured_at_unix: u64,
 }
 
 fn random_bytes<const N: usize>() -> Result<[u8; N]> {
@@ -222,6 +232,8 @@ impl Integration {
             jobs: Mutex::default(),
             rate_limits: Mutex::default(),
             idempotency: Mutex::default(),
+            lan: Mutex::default(),
+            link_polled: Mutex::default(),
         })
     }
 
@@ -675,30 +687,48 @@ fn infer_gpu_vendor(name: &str) -> &'static str {
     }
 }
 
+/// Память видеокарты из профиля узла. Занятое отдаётся, только если это вся карта:
+/// DXGI сообщает память одного процесса, и по ней карта всегда выглядела бы свободной.
+fn vram_json(stats: &Stats, name: &str, nth: usize, total: Option<u64>) -> (Value, Value, u64) {
+    let card = stats
+        .profile
+        .vram
+        .iter()
+        .filter(|v| v.adapter == name)
+        .nth(nth)
+        .and_then(|v| serde_json::to_value(v).ok())
+        .unwrap_or_default();
+    let total = card["total"].as_u64().or(total).unwrap_or(0);
+    match (card["whole"].as_bool(), card["used"].as_u64()) {
+        (Some(true), Some(used)) => (json!(used), json!(total.saturating_sub(used)), total),
+        _ => (Value::Null, Value::Null, total),
+    }
+}
+
 fn hardware_json(stats: &Stats) -> Value {
-    // TODO(merge): заполнит профиль узла (Mistral) — VRAM всей карты (DXGI/NVML), питание, нагрев, fullscreen_game.
     let gpus: Vec<Value> = stats
         .gpu
         .iter()
         .enumerate()
-        .map(|(index, (name, usage, used, total))| {
-            let vram_total = total.unwrap_or(0);
-            let vram_used = used.unwrap_or(0);
-            let vram_free = vram_total.saturating_sub(vram_used);
+        .map(|(index, (name, usage, _, total))| {
+            // Одинаковые карты различаются только порядком.
+            let nth = stats.gpu[..index].iter().filter(|g| g.0 == *name).count();
+            let (used, free, total) = vram_json(stats, name, nth, *total);
             json!({
                 "index": index,
                 "name": name,
                 "vendor": infer_gpu_vendor(name),
-                "vram_total_bytes": vram_total,
-                "vram_used_bytes": vram_used,
-                "vram_free_bytes": vram_free,
-                "vram_source": "sysinfo_fallback",
+                "vram_total_bytes": total,
+                "vram_source": if used.is_null() { "total_only" } else { "driver" },
+                "vram_used_bytes": used,
+                "vram_free_bytes": free,
                 "util_percent": usage,
                 "temp_c": Value::Null,
                 "power_w": Value::Null,
             })
         })
         .collect();
+    let battery = stats.profile.battery.as_ref().filter(|b| b.present);
     json!({
         "cpu": {
             "model": stats.cpu,
@@ -711,28 +741,56 @@ fn hardware_json(stats: &Stats) -> Value {
             "free_bytes": stats.ram.1.saturating_sub(stats.ram.0),
         },
         "gpus": gpus,
+        "disks": stats.disks.iter().map(|(name, used, total)| json!({
+            "name": name,
+            "free_bytes": total.saturating_sub(*used),
+            "total_bytes": total,
+        })).collect::<Vec<_>>(),
         "power": {
-            "on_ac": Value::Null,
-            "battery_percent": Value::Null,
+            // Без батареи ПК всегда питается от сети. Старый узел профиля не присылает.
+            "on_ac": (!stats.profile.vram.is_empty())
+                .then(|| battery.is_none_or(|b| b.ac_online)),
+            "battery_percent": battery.map(|b| b.percent),
         },
+        "temperature_c": stats.profile.temperature_c,
         "busy": {
-            "fullscreen_game": false,
-            "thermal_throttling": false,
+            "fullscreen_game": stats.profile.fullscreen_game,
+            // Windows не сообщает об этом без драйвера: неизвестно, а не «нет».
+            "thermal_throttling": Value::Null,
         }
     })
 }
 
-fn speed_profile_placeholder() -> Value {
-    // TODO(merge): заполнит профиль узла (Mistral).
+/// Замеры узла и скорость канала до него. Чего не мерили, то null.
+fn speed_json(stats: Option<&Stats>, lan: Option<LanSpeed>) -> Value {
+    let speed = stats
+        .map(|s| &s.profile.speed)
+        .filter(|s| s.measured_at != 0);
     json!({
-        "available": false,
-        "measured_at_unix": Value::Null,
-        "cpu_score": Value::Null,
+        "available": speed.is_some(),
+        "measured_at_unix": speed.map(|s| s.measured_at),
+        // 1.0 — обычный настольный ПК.
+        "cpu_score": speed.map(|s| s.factor()),
+        "cpu": speed,
         "gpu_compute_score": Value::Null,
         "gpu_nvenc_fps_1080p": Value::Null,
         "lan_rtt_ms": Value::Null,
-        "lan_bandwidth_mbps": Value::Null,
+        "lan_bandwidth_mbps": lan.map(|l| (l.mib_per_sec * 8.388608).round()),
+        "lan_measured_at_unix": lan.map(|l| l.measured_at_unix),
     })
+}
+
+/// Одно слово о том, можно ли сейчас работать с устройством.
+fn state_json(online: bool, waiting: bool, stats: Option<&Stats>) -> &'static str {
+    match stats {
+        _ if !online => "offline",
+        _ if waiting => "waiting_owner",
+        Some(s) if s.profile.fullscreen_game => "game",
+        Some(s) if !s.profile.available() => "on_battery",
+        Some(_) => "ready",
+        // Узел виден в сети, но данных о нагрузке ещё не присылал.
+        None => "online",
+    }
 }
 
 impl Node {
@@ -1282,6 +1340,35 @@ impl Node {
         }
     }
 
+    /// Состояние BlackFox Link меняется редко: секундный опрос окна узнаёт его раз в 10 с.
+    pub fn poll_peer_link_state(&self, peer: Peer) {
+        {
+            let mut polled = self.integration.link_polled.lock().unwrap();
+            if polled
+                .get(&peer.key)
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(10))
+            {
+                return;
+            }
+            polled.insert(peer.key, Instant::now());
+        }
+        self.refresh_peer_link_state(peer);
+    }
+
+    pub(crate) fn note_speed(&self, key: Key, bytes: u64, took: Duration) {
+        // На коротких файлах измерялось бы соединение, а не сеть.
+        if bytes < 8 * 1024 * 1024 {
+            return;
+        }
+        self.integration.lan.lock().unwrap().insert(
+            key,
+            LanSpeed {
+                mib_per_sec: bytes as f64 / 1048576. / took.as_secs_f64().max(1e-6),
+                measured_at_unix: unix_now(),
+            },
+        );
+    }
+
     pub fn refresh_peer_link_state(&self, peer: Peer) -> Option<LinkRemoteState> {
         match self.call(peer, Request::LinkState, "") {
             Ok(Reply::LinkInfo(info)) => {
@@ -1300,7 +1387,7 @@ impl Node {
         let workload = self.integration.active_workload(self_key);
         let addresses: Vec<Value> = self
             .id
-            .nets
+            .nets()
             .iter()
             .enumerate()
             .map(|(idx, (ip, prefix))| {
@@ -1332,8 +1419,11 @@ impl Node {
                 "link": link.link_version,
                 "link_agent": link.link_version,
             },
+            "state": state_json(true, false, Some(&stats)),
+            // Запросы других ПК, на которые владелец этого ПК ещё не ответил.
+            "pending_approvals": self.prompts.lock().unwrap().len(),
             "hardware": hardware_json(&stats),
-            "speed_profile": speed_profile_placeholder(),
+            "speed_profile": speed_json(Some(&stats), None),
             "link": {
                 "allowed": link.allow_link,
                 "allowed_local": link.allow_link,
@@ -1374,6 +1464,9 @@ impl Node {
             .as_ref()
             .map(|c| c.last_seen_unix)
             .unwrap_or_else(unix_now);
+        let stats = cached.as_ref().and_then(|c| c.stats.as_ref());
+        let lan = self.integration.lan.lock().unwrap().get(&key).copied();
+        let waiting = self.approvals.waiting().iter().any(|w| w.key == key);
         let remote_link = cached.as_ref().and_then(|c| c.link.clone());
         let allowed_local = self.allow_link_peer_local(key);
         let allowed_remote = remote_link.as_ref().is_some_and(|l| l.allow_link);
@@ -1385,7 +1478,7 @@ impl Node {
             .or_else(|| self.updates.version(key));
         let prefix = self
             .id
-            .nets
+            .nets()
             .iter()
             .find(|(ip, p)| crate::wire::same_subnet(*ip, *p, *addr.ip()))
             .map_or(24, |(_, p)| *p);
@@ -1420,8 +1513,12 @@ impl Node {
                 "link": remote_link.as_ref().and_then(|l| l.link_version.clone()),
                 "link_agent": remote_link.as_ref().and_then(|l| l.link_version.clone()),
             },
-            "hardware": cached.as_ref().and_then(|c| c.stats.as_ref()).map(hardware_json),
-            "speed_profile": speed_profile_placeholder(),
+            "state": state_json(online, waiting, stats),
+            // Операция этого ПК ждёт, пока владелец того ПК нажмёт «Разрешить один раз».
+            "waiting_owner": waiting,
+            "unified_mode": self.mode.active(key),
+            "hardware": stats.map(hardware_json),
+            "speed_profile": speed_json(stats, lan),
             "link": {
                 "allowed": allowed_local && allowed_remote,
                 "allowed_local": allowed_local,

@@ -37,7 +37,9 @@ struct SessionInner {
     approvals: Mutex<HashMap<u64, mpsc::Sender<bool>>>,
     next_id: AtomicU64,
     running: AtomicBool,
-    cancel: Mutex<Arc<CancelToken>>,
+    /// Запуски этого диалога, от которых ещё что-то работает: последний и те, чьи задания
+    /// кластера не закончились.
+    runs: Mutex<Vec<Arc<CancelToken>>>,
 }
 
 /// Один диалог агента (контракт для окна агента этапа 6).
@@ -78,7 +80,7 @@ impl Session {
                 approvals: Mutex::new(HashMap::new()),
                 next_id: AtomicU64::new(1),
                 running: AtomicBool::new(false),
-                cancel: Mutex::new(CancelToken::new()),
+                runs: Mutex::new(Vec::new()),
             }),
         })
     }
@@ -98,7 +100,12 @@ impl Session {
         );
 
         let cancel = CancelToken::new();
-        *self.inner.cancel.lock().unwrap() = Arc::clone(&cancel);
+        {
+            let mut runs = self.inner.runs.lock().unwrap();
+            // Токен законченного запуска держит только его задание кластера.
+            runs.retain(|run| Arc::strong_count(run) > 1);
+            runs.push(Arc::clone(&cancel));
+        }
         self.inner
             .history
             .lock()
@@ -129,9 +136,16 @@ impl Session {
         }
     }
 
-    /// Немедленно останавливает цикл агента, прерывает активный запрос модели и команды на узлах.
+    /// Немедленно останавливает цикл агента, прерывает активный запрос модели, команды на узлах
+    /// и задания кластера, начатые в этом диалоге. Когда агент не работает, закрытие окна или
+    /// новый диалог долгое задание не трогают: у него своя плашка и кнопка на вкладке «Кластер».
     pub fn stop(&self) {
-        self.inner.cancel.lock().unwrap().cancel();
+        if self.is_running() {
+            let runs = self.inner.runs.lock().unwrap().clone();
+            for run in runs {
+                run.cancel();
+            }
+        }
         let waiters = std::mem::take(&mut *self.inner.approvals.lock().unwrap());
         for (_, tx) in waiters {
             let _ = tx.send(false);

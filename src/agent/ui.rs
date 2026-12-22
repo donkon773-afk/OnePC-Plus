@@ -170,7 +170,7 @@ impl ProfilesPanel {
         ui.horizontal_wrapped(|ui| {
             for (idx, tpl) in all_templates.iter().enumerate() {
                 let selected = self.selected_template == idx;
-                if ui.selectable_label(selected, tpl.label).clicked() {
+                if ui.selectable_label(selected, crate::i18n::tr(tpl.label)).clicked() {
                     self.apply_template(idx);
                 }
             }
@@ -178,7 +178,7 @@ impl ProfilesPanel {
 
         let tpl: &TemplateInfo =
             &all_templates[self.selected_template.min(all_templates.len() - 1)];
-        ui.small(tpl.hint);
+        ui.small(crate::i18n::tr(tpl.hint));
         ui.add_space(4.);
 
         let cli_tool = CliTool::from_kind(tpl.kind);
@@ -247,7 +247,7 @@ impl ProfilesPanel {
             ui.add_sized([70., 22.], egui::Label::new(crate::i18n::tr("Название")));
             ui.add(
                 egui::TextEdit::singleline(&mut self.name)
-                    .hint_text(tpl.label)
+                    .hint_text(crate::i18n::tr(tpl.label))
                     .desired_width(180.),
             );
         });

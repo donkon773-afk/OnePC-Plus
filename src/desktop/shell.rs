@@ -155,6 +155,58 @@ fn shortcut(path: &str, dest: &str) -> Result<()> {
     temp.persist_noclobber(p)?;
     Ok(())
 }
+const PROGRAM_LINK: &str = "OnePC Plus.lnk";
+/// Общие для всех пользователей меню «Пуск» и рабочий стол.
+pub fn program_link_dirs() -> Vec<PathBuf> {
+    [&FOLDERID_CommonPrograms, &FOLDERID_PublicDesktop]
+        .into_iter()
+        .filter_map(|id| known(id).ok())
+        .map(PathBuf::from)
+        .collect()
+}
+/// Ярлык ведёт на этот EXE без аргументов: только такой можно заменять и удалять.
+fn own_link(lnk: &Path, exe: &Path) -> bool {
+    crate::programs::shortcut(lnk)
+        .ok()
+        .flatten()
+        .is_some_and(|t| Path::new(&t).as_os_str().eq_ignore_ascii_case(exe))
+}
+/// Ярлыки установленной программы. Картинка берётся из самого EXE, запуск — с правами администратора:
+/// профиль рядом с EXE в Program Files доступен на запись только им. Чужой ярлык с тем же именем остаётся.
+pub fn put_program_links(dirs: &[PathBuf], exe: &Path) -> Result<()> {
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+    let _apt = Apartment;
+    for dir in dirs {
+        let lnk = dir.join(PROGRAM_LINK);
+        if lnk.try_exists()? && !own_link(&lnk, exe) {
+            continue;
+        }
+        let target = HSTRING::from(exe.as_os_str());
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            link.SetPath(&target)?;
+            link.SetIconLocation(&target, 0)?;
+            if let Some(dir) = exe.parent() {
+                link.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
+            }
+            let data: IShellLinkDataList = link.cast()?;
+            data.SetFlags(data.GetFlags()? | SLDF_RUNAS_USER.0 as u32)?;
+            let file: IPersistFile = link.cast()?;
+            file.Save(&HSTRING::from(lnk.as_os_str()), true)?;
+        }
+    }
+    Ok(())
+}
+pub fn remove_program_links(dirs: &[PathBuf], exe: &Path) -> Result<()> {
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
+    let _apt = Apartment;
+    for lnk in dirs.iter().map(|d| d.join(PROGRAM_LINK)) {
+        if own_link(&lnk, exe) {
+            fs::remove_file(lnk)?;
+        }
+    }
+    Ok(())
+}
 pub fn execute(r: Request, check: impl Fn() -> Result<()>) -> Result<Reply> {
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
     let _apt = Apartment;
@@ -293,5 +345,31 @@ fn windows_files() -> Result<()> {
         assert_eq!(STANDARD.decode(s)?.len(), SIDE * SIDE * 4)
     }
     assert!(call(Request::Recycle(r"C:\".into())).is_err());
+    Ok(())
+}
+#[test]
+fn program_links_keep_foreign_ones() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dirs = ["menu", "desk", "taken"].map(|d| tmp.path().join(d));
+    for d in &dirs {
+        fs::create_dir(d)?;
+    }
+    let (exe, other) = (tmp.path().join("onepc-plus.exe"), tmp.path().join("other.exe"));
+    fs::write(&exe, "x")?;
+    fs::write(&other, "x")?;
+    put_program_links(&dirs[2..], &other)?;
+    let foreign = fs::read(dirs[2].join(PROGRAM_LINK))?;
+    // Повторная установка обновляет свои ярлыки и не трогает чужой.
+    put_program_links(&dirs, &exe)?;
+    put_program_links(&dirs, &exe)?;
+    for d in &dirs[..2] {
+        let raw = fs::read(d.join(PROGRAM_LINK))?;
+        let flags = u32::from_le_bytes(raw[20..24].try_into()?);
+        assert_ne!(flags & SLDF_RUNAS_USER.0 as u32, 0);
+    }
+    assert_eq!(fs::read(dirs[2].join(PROGRAM_LINK))?, foreign);
+    remove_program_links(&dirs, &exe)?;
+    assert!(!dirs[0].join(PROGRAM_LINK).exists() && !dirs[1].join(PROGRAM_LINK).exists());
+    assert_eq!(fs::read(dirs[2].join(PROGRAM_LINK))?, foreign);
     Ok(())
 }

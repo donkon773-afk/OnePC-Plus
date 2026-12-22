@@ -164,18 +164,37 @@ pub fn details(ui: &mut Ui, h: &History) {
             None => crate::i18n::tr("Нагрев   нет данных").into(),
         });
         for v in &p.vram {
-            ui.label(crate::i18n::trs(format!(
-                "VRAM {}   занято {:.2} / {:.2} ГиБ",
-                v.adapter,
-                gb(v.used),
-                gb(v.total)
-            )));
+            ui.label(if v.whole {
+                crate::i18n::trs(format!(
+                    "VRAM {}   вся карта: занято {:.2} / {:.2} ГиБ",
+                    v.adapter,
+                    gb(v.used),
+                    gb(v.total)
+                ))
+            } else {
+                // Без NVML система сообщает только память самой программы.
+                crate::i18n::trs(format!(
+                    "VRAM {}   всего {:.2} ГиБ · занятое всеми программами неизвестно",
+                    v.adapter,
+                    gb(v.total)
+                ))
+            });
         }
         if p.speed.measured_at > 0 {
             ui.label(crate::i18n::trs(format!(
                 "Скорость   хеш {:.0} МБ/с · сжатие {:.0} МБ/с",
                 p.speed.hash_mbps, p.speed.compress_mbps
             )));
+            ui.label(match p.speed.multi() {
+                Some(v) => crate::i18n::trs(format!(
+                    "Все потоки   {v:.0} МБ/с · потоков {}",
+                    p.speed.threads
+                )),
+                None => crate::i18n::tr(
+                    "Все потоки   нет замера · на узле старая версия или замер ещё идёт",
+                )
+                .into(),
+            });
         }
         match p.score(s.load, gb(s.ram.1.saturating_sub(s.ram.0))) {
             Some(v) => ui.label(crate::i18n::trs(format!("Оценка для задач   {v:.3}"))),
