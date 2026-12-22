@@ -2,6 +2,24 @@
 
 Your own Windows PCs on one home network, working as one. Rust · egui · part of the BlackFox ecosystem.
 
+## Screenshots
+
+Two demo nodes running on the same PC and paired with monitoring access, so both show the same hardware.
+
+<table>
+  <tr>
+    <td align="center" valign="top"><a href="docs/screenshots/monitoring.png"><img src="docs/screenshots/monitoring.png" width="420" alt="Monitoring of two paired nodes"></a><br><sub>Monitoring of two paired nodes</sub></td>
+    <td align="center" valign="top"><a href="docs/screenshots/devices.png"><img src="docs/screenshots/devices.png" width="420" alt="Devices and access levels"></a><br><sub>Devices and access levels</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><a href="docs/screenshots/ai.png"><img src="docs/screenshots/ai.png" width="420" alt="AI model templates and MCP access"></a><br><sub>AI model templates and MCP access</sub></td>
+    <td align="center" valign="top"><a href="docs/screenshots/compute.png"><img src="docs/screenshots/compute.png" width="420" alt="Shared compute"></a><br><sub>Shared compute</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" width="420" alt="Settings"></a><br><sub>Settings</sub></td>
+  </tr>
+</table>
+
 ## About
 
 **OnePC Plus** is a portable Windows app (a single Rust EXE with an egui interface) that links your own PCs on a home network into one workspace. Paired machines talk over an encrypted Noise channel (X25519, ChaChaPoly). Every new device and every risky action needs the owner's confirmation on the receiving PC.
